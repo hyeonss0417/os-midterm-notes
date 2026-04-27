@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch1: 운영체제 개요 | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>🖥️ 운영체제 개요 <span class="num">Chapter 1</span></h1>
+  <div class="subtitle">Introduction to Operating Systems</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>OS의 위치:</strong> 항상 하드웨어 바로 위에서 동작. <em>다양한 하드웨어를 응용이 사용하기 쉽게 추상화</em>하는 소프트웨어.</li>
+<li><strong>OS를 보는 3가지 관점:</strong> (1) Application view — 실행 환경 + 하드웨어 추상화 / (2) System view — 자원 매니지먼트(공유·보호·공정성·효율성) / (3) Implementation view — Highly-concurrent, Event-driven 소프트웨어.</li>
+<li><strong>OS의 3 Pieces (3PCE):</strong> Virtualization(CPU·메모리), Concurrency(스레드·동기화), Persistence(저장장치·파일시스템). 한 학기 내내 이 셋을 배운다.</li>
+<li><strong>역사의 핵심 흐름:</strong> 1세대(진공관, OS 없음) → 2세대(Batch, 상주 OS만) → <strong>3세대(IC, Multi-programming + Time-sharing 등장)</strong> → 4세대(VLSI, GUI, 모바일). CPU가 I/O 기다리며 노는 게 아까워서 진화함.</li>
+<li><strong>Multics vs Unix (시험 단골):</strong> Multics = top-down · 200+ man-years · 너무 복잡. Unix = bottom-up · simplicity · 2 man-years · 현대 OS의 뿌리. <em>"왜 OS를 만들어요?" → "재미로"</em>(Ken Thompson).</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용 (강의 흐름 그대로)</h2>
+<h3>1. 도입 — OS가 뭐예요?</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>OS가 뭐냐? 여러분이 뭐라고 할 수 있어요? Windows, Linux, Android, iOS, Mac OS — 맞아요, 걔네들이 OS에요. 사실은 걔네들은 브랜드 네임이잖아요. OS의 명칭이란 말이에요.</div>
+<p>교수님은 컴퓨터 위에 OS, 그 위에 응용이 올라가는 그림을 보여주며 시작합니다. <strong>왜 OS는 항상 하드웨어 바로 위에 있을까?</strong> — 하드웨어를 응용이 실행하기 유용하도록 바꿔주는 소프트웨어이기 때문입니다.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>하드웨어 위에 OS가 있으니까 여러분들 컴퓨터 하드웨어는 다 달라도 그 위에서 롤이 다 돌지. 내 GPU 버전, 저 GPU 버전, GPU 세대, AMD냐 NVIDIA냐 상관없이 롤이 돌잖아.</div>
+<div class="callout"><span class="label">핵심 일러스트</span>롤(LoL)이 NVIDIA GPU/AMD GPU 상관없이 돌아가는 이유 = OS가 추상화 인터페이스를 제공해줘서. 응용은 그 인터페이스만 맞추면 어떤 하드웨어에서도 동작.</div>
+<h3>2. OS의 3가지 관점 (View)</h3>
+<p>이 강의의 첫 번째 핵심입니다. 같은 OS를 세 가지 다른 시각에서 보면 모두가 OS의 역할입니다.</p>
+<h4>관점 1: Application View — 실행 환경 + 추상화</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>애플리케이션 우리가 사용하는 응용 속도의 관점에서 OS는 뭐냐. 프로그램이 실행할 수 있는 환경을 만들어 주는 거죠. 밑에 하드웨어 — CPU도 있고, 디스크도 있고, 메모리도 있고, 네트워크도 있고. 이런 다양한 하드웨어를 추상화시켜서 프로그램들이 사용할 수 있는 형태로 바꿔줘요.</div>
+<p>교수님이 예로 든 추상화:</p>
+<table>
+<tr><th>하드웨어</th><th>OS가 제공하는 추상화</th></tr>
+<tr><td>CPU/Core/Processor</td><td><strong>Process</strong>, <strong>Thread</strong></td></tr>
+<tr><td>DRAM (메모리)</td><td><strong>Virtual Memory</strong> (가상의 메모리)</td></tr>
+<tr><td>HDD/SSD/USB</td><td><strong>Volume, Directory, File</strong></td></tr>
+<tr><td>I/O Devices</td><td>Files (ioctl)</td></tr>
+<tr><td>Network</td><td>Files (Socket, Pipe)</td></tr>
+</table>
+<div class="lecture"><span class="speaker">정진규 교수님</span>여러분의 하드디스크, USB 메모리도 다 막상 우리가 친숙한 것 — 파일이라는 것, 디렉토리라는 것. 너무 당연하게 폴더, 파일 만들어서 쓰지만 막상 여러분의 USB 메모리나 SSD는 파일이라는 개념이 없어요. 그 안은 그냥 단순히 섹터의 배열이야. 하지만 거기에 OS가 이런저런 일을 해주기 때문에 여러분들 아무 생각없이 파일을 저장해 — 디렉토리를 만들고 그 안에 파일을 저장해. 같은 추상화된 형태로 데이터를 저장하고 사용하죠.</div>
+<h4>관점 2: System View — 자원 매니지먼트</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>컴퓨터가 잘하는 게 뭐예요? 그렇죠 계산을 기통차게 빨리 하죠. 여러분들이 덧셈을 1초에 몇 개 할 수 있어요? 한 개? 컴퓨터는 1초에 10억 개는 껌으로 하죠. 그러니까 사람들이 컴퓨터를 쓰고 싶죠. 서로 같이 쓰고 싶은 거예요. 너도 나도. 초창기엔 컴퓨터는 비쌌어요. 그래서 이 비싼 컴퓨터를 여러 시설에서 같이 쓰고 싶은 거예요.</div>
+<p>Multi-user 환경 → <strong>공유</strong>가 필요하지만 동시에 <strong>보호</strong>도 필요. 여기서 시스템 관점의 OS 역할이 나옵니다.</p>
+<ul class="flow">
+<li><strong>Sharing (공유):</strong> 여러 시설에서 한 컴퓨터를 같이 쓸 수 있게</li>
+<li><strong>Protection (보호):</strong> 해커, 트로이잔으로부터 내 데이터 보호. 남의 데이터 접근 차단</li>
+<li><strong>Fairness (공정성):</strong> 비싼 컴퓨터를 서로 돈 내고 쓰면 페어하게 나눠야</li>
+<li><strong>Efficiency (효율성):</strong> 비효율적으로 쓰면 CPU가 노는 시간이 아까움</li>
+</ul>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. 프린터를 두 명이 동시에 인쇄하면 종이에 두 명 출력물이 한 줄씩 섞이지 않을까?</div><div class="a"><strong>A.</strong> 직관적으로는 아니라고 생각하지만, OS가 중재해주기 때문. 종이 단위/묶음 단위로 isolation을 제공해서 데이터가 서로 방해받지 않게 함. 이런 게 바로 OS가 하는 자원 매니지먼트.</div></div>
+<h4>관점 3: Implementation View — Highly Concurrent, Event-Driven Software</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Highly Concurrent라는 게 뭘까요? 동시다발적으로 실행이 되는 소프트웨어라는 뜻이에요. Event Driven Software는? 이벤트가 생겼을 때 OS 코드가 돌고 이벤트가 끝나면 끝나요. 그 다음에 조금 이따 다른 이벤트가 생기면 또 돌아.</div>
+<p>교수님이 그린 그림 — OS는 항상 메모리에 상주해 있다가 평상시에는 응용이 CPU에서 명령어를 실행. 응용이 system call로 요청하면 그때 OS가 동작했다가 응답이 끝나면 다시 응용으로 컨트롤이 넘어감. 또 하드웨어 인터럽트가 오면 OS가 동작했다가 다시 내려가고.</p>
+<div class="diagram">           위(응용) ↓ system call (요청)         ↑ return
+                    ┌─────────┐
+                    │   OS    │  ← 평상시엔 메모리에 상주만
+                    └─────────┘
+           아래(HW) ↑ Interrupt (timer, disk, keyboard...)
+
+           위에서의 이벤트도 동시에 발생 가능
+           아래에서의 이벤트도 동시에 발생 가능
+           → 이래서 Highly Concurrent + Event Driven</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>그래서 미안하지만 과제할 때 조금 힘들어. 과제할 때 OS 코드를 짜야 되니까. 근데 이걸 듣고 나면 컴퓨터라는 게 진짜 OS까지 포함해서 어떻게 동작하고 있구나 라는 걸 확신할 수 있을 것 같아요.</div>
+<h3>3. 3 PCE — OS의 3대 핵심 기능</h3>
+<p>교과서(3 Pieces) 기준 OS의 3대 기능. 한 학기 내내 이걸 배웁니다.</p>
+<table>
+<tr><th>Piece</th><th>의미</th><th>주요 토픽</th></tr>
+<tr><td><strong>Virtualization</strong></td><td>각 응용이 자원을 독점 사용한다는 환상 제공</td><td>Process, CPU Scheduling, Virtual Memory</td></tr>
+<tr><td><strong>Concurrency</strong></td><td>동시에 발생하는 이벤트를 안전히 처리</td><td>Thread, Synchronization</td></tr>
+<tr><td><strong>Persistence</strong></td><td>장애에도 데이터 보존</td><td>Storage, File System</td></tr>
+</table>
+<div class="callout"><span class="label">교수님 농담</span>물리학 책 ‘Six Easy Pieces’(파인만)는 6조각이고, OS 책은 ‘Three Easy Pieces’ — 그래도 OS가 물리보다는 한 2배는 쉽지(3조각)라는 농담.</div>
+<h3>4. OS의 역사 — 왜 발전해 왔는가</h3>
+<h4>1세대 (1945~55): Vacuum Tubes & Plugboards</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>적어도 내가 만져보고 한번 써봤으면 설명하기가 자신감이 생기는데 이런 걸 설명할 때 전혀 자신감이 없어져요. 왜냐하면 써보지 못했습니다.</div>
+<p>ENIAC(1946) — 진공관 컴퓨터, plugboard로 프로그래밍. <strong>OS 없음, 프로그래밍 언어 없음, 어셈블리도 없음.</strong></p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>근데 진짜 OS가 없었냐는 좀 의아해요. 왜냐하면 여기 계시는 이분들이 사실 OS 아닌가요? 이분들이 매니징을 하셨잖아요.</div>
+<h4>2세대 (1955~65): Transistors & Mainframes — Batch System</h4>
+<p>천공카드 시절. 한 시점에 Job 하나만 실행. <strong>OS는 메모리 일부에 상주</strong>하다가 Job 로딩만 도와주고 control 넘겨주는 역할 — 사실상 라이브러리.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>OS 코드가 막 들면서 하는 게 뭐냐면 카드 리더로부터 데이터를 읽어서 메모리에 쓰는 거에요. 그렇게 OS 코드가 돌고나면 컨트롤을 아래로 넘겨줘요. 메인함수부터 이제 시작해요. 그러다가 유저 프로그램이 다 끝나면 다시 컨트롤을 돌려받겠죠.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>이 시대 컴퓨터의 문제: <strong>CPU가 underutilized</strong>. 카드 읽고 라인프린터로 출력하는 데 시간이 너무 걸려서 CPU가 놀고 있음. 이게 다음 세대 발전의 동기가 됨.</div>
+<h4>3세대 (1965~80): Integrated Circuits — Multi-programmed System & Time-sharing ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이 시대에는 IC로 인해서 트랜지스터를 더 많이 만들 수 있어. 마침 시대적으로 컴퓨터도 발전을 하고, CPU가 놀고 있는 게 아까우니까 — Multi-programmed System으로 발전을 했어요.</div>
+<p><strong>Multi-programming</strong>: 메모리에 여러 Job을 로딩. Job 하나가 프린트(I/O 대기)하는 동안 다른 Job 실행 → CPU utilization 향상.</p>
+<p>이 시대에 추가된 OS 기능들 (시험 단골!):</p>
+<ul class="flow">
+<li>Job Scheduling</li>
+<li>Memory Management</li>
+<li>CPU Scheduling</li>
+<li>Protection</li>
+<li>Spooling (Simultaneous Peripheral Operation On-Line)</li>
+</ul>
+<p>그리고 이어서 <strong>Time-sharing System</strong>이 등장:</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Time-sharing 시스템은 응답을 빨리 하고 싶어서 시간을 잘게 쪼개서 잡 1, 2, 3, 다시 1, 2, 3 이렇게 번갈아가면서 쓰게 하는 거예요. 시간의 단위가 0.01초. 0.01초 동안 컴퓨터는 천만 번 계산을 할 수 있고, 사람한테는 0.01초가 큰 의미 없으니까 — 마치 컴퓨터를 동시에 실용하고 있는 것처럼 보여집니다.</div>
+<p>Time-sharing이 도입되며 추가된 기능: <strong>Swapping, Virtual Memory, File System, Sophisticated CPU scheduling, Synchronization, IPC, Interactive Shell</strong>.</p>
+<p>주요 OS: <strong>MIT CTSS (1961, time-sharing 시초)</strong> → IBM OS/360(1964) → Multics(1965) → Unix(1969)</p>
+<div class="exam-point"><span class="label">시험 포인트</span>Q12 관련: '아래 모두 3세대에 처음 나타난 OS 기능' — 사실 CPU scheduling, memory mgmt, protection, spooling은 모두 3세대 multi-programming 때 등장한 게 맞지만 Q12 정답은 'No'. <em>‘device driver, file system이 3세대에 처음 등장’이라고 보는 좁은 해석</em>일 때만 답이 달라짐. 강의록 정확히 확인.</div>
+<h4>4세대 (1980~): VLSI</h4>
+<p>Microprocessor의 등장. CPU가 작고 빨라지고, 저장장치도 커지고, 퍼스널 컴퓨터 등장. CPU가 직접 연산하지 않고 GPU/NPU 같은 I/O 디바이스에 offloading.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>앞으로 에이전트 OS, LLM OS 이런 얘기들이 나오는데 그런 AI 시대의 OS가 또 뭐가 될지에 대해서도 생각을 해볼 여지가 있는데...</div>
+<h3>5. Multics vs Unix — 현대 OS의 뿌리 (시험 단골 ★)</h3>
+<h4>Multics — 야심찼지만 실패</h4>
+<p>MIT + Bell Labs + General Electric의 야심찬 프로젝트. CTSS의 성공을 바탕으로 'Multiplexed Information and Computing Service' = 컴퓨팅 유틸리티화.</p>
+<p>Multics가 처음 도입한 혁신:</p>
+<ul>
+<li>계층적(hierarchical) 파일 시스템 — 디렉토리 안에 디렉토리, 그 안에 파일</li>
+<li>Virtual Memory, Shared Memory</li>
+<li>Dynamic Linking</li>
+<li>고수준 언어로 OS 구현 (PL/1) — 그 전까지는 어셈블리</li>
+<li>User-level command shell</li>
+<li>심지어 데이터베이스, 스프레드시트 비슷한 개념도 그때 처음</li>
+<li>NCSC 보안 등급 B2</li>
+</ul>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이렇게 혁신적인 내용을 담고서 사람들이 되게 강차한 꿈과 희망을 갖고 큰 목표를 가지고서 소프트웨어를 만들었더니 — 소프트웨어가 막상 버그가 너무 많고 제대로 동작을 안하고 메인터넌스에 더 많은 시간을 써서 사람들이 괴로워하던 와중에...</div>
+<h4>Unix — '재미로' 만든 OS</h4>
+<p>Bell Labs의 <strong>Ken Thompson, Dennis Ritchie</strong>가 Multics에서 빠져나와 만든 OS. 작은 PDP-7 머신(메모리 4KB)에서 동작.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이 두 분이 유닉스를 만드는 거예요. 원래 멀틱스를 하고 있었는데, 사람들이 나중에 그런 대규모 큰 고성능 머신이 아니라 그 당시에 조금 더 small machine인 DEC에서 만든 PDP 머신에서 동작하는 OS를 만들어요. 이름은 유닉스라고.</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>69년 여름에 Wife가 휴가를 갔다. 그래서 한 달이 주어졌다. 그래서 첫 주는 OS를 만들고, 두 번째 주는 쉘을 만들고, 세 번째 주는 에디터를 만들고, 네 번째 주는 어셈블러를 만들어서 — 한 달에 걸쳐서 one person month로 OS를 만들게 된 게 Unix예요.</div>
+<div class="callout"><span class="label">교수님 명언</span>이게 OS의 4번째 — '재미로 만든 OS'예요. 그리고 이게 현대 OS의 아버지 격이 되는 Unix라는 OS입니다.</div>
+<p>Unix가 가져온 기능 (대부분 Multics에서 가져옴):</p>
+<ul><li>계층적 파일 시스템 + i-node + mount/umount</li><li>fork(), exec(), wait(), exit() (Process Control)</li><li>Pipe (IPC)</li><li>Shell, Standard I/O, I/O Redirection, Filters, Shell scripts</li><li>Signal</li></ul>
+<p>Unix의 후예: Mac OS, iOS (BSD 계열), Linux, Android — 모두 Unix 계열. <strong>Windows는 Unix 계열이 아니에요.</strong></p>
+<h4>Multics vs Unix — 핵심 비교 (시험 단골)</h4>
+<table>
+<tr><th></th><th>Multics</th><th>Unix</th></tr>
+<tr><td>Approach</td><td><strong>Top-down</strong></td><td><strong>Bottom-up</strong></td></tr>
+<tr><td>Man-years</td><td>200+ (디자인 150 + 개선 50)</td><td><strong>2 man-years</strong></td></tr>
+<tr><td>특징</td><td>너무 복잡, 고비용 H/W 요구</td><td>Simplicity, elegance, 저비용 H/W</td></tr>
+<tr><td>영향</td><td>혁신적 아이디어들 → 시대에 영향</td><td><strong>현대 OS의 뿌리</strong></td></tr>
+<tr><td>대학에서</td><td>×</td><td>광범위 채택 → 발전</td></tr>
+</table>
+<div class="exam-point"><span class="label">시험 포인트</span>핵심 시험 패턴: <em>Multics는 화려한 기능, Unix는 simple core</em>. Linux/macOS/iOS/Android는 모두 Unix 계열이고, Windows만 다른 계열.</div>
+</section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>OS를 'Application view'와 'System view' 두 관점에서 한 줄씩 정의해보시오.</summary><div><strong>Application view:</strong> 프로그램 실행 환경 + 하드웨어 추상화 (CPU→Process, 메모리→Virtual Memory 등). <strong>System view:</strong> 자원(CPU/메모리/I/O 등) 매니지먼트 — 공유, 보호, 공정성, 효율성.</div></details></div>
+<div class="self-check"><details><summary>OS의 3대 핵심 기능을 나열하고 각 메커니즘을 매칭하시오.</summary><div>Virtualization → Process/CPU Scheduling/Virtual Memory. Concurrency → Thread/Synchronization. Persistence → Storage/File System.</div></details></div>
+<div class="self-check"><details><summary>Multi-programming과 Time-sharing의 차이는?</summary><div>Multi-programming: 여러 Job을 메모리에 두고 한 Job이 I/O 대기할 때 다른 Job 실행 (CPU utilization↑). Time-sharing: 짧은 시간 단위(0.01초)로 Job을 번갈아 실행 (response time↑). 둘 다 3세대에 등장.</div></details></div>
+<div class="self-check"><details><summary>Multics와 Unix의 가장 큰 차이는? 왜 Unix가 살아남았는가?</summary><div>Multics는 top-down + 200+ man-years + 너무 복잡 → 메인터넌스 어려움. Unix는 bottom-up + 2 man-years + simplicity → 저비용 하드웨어에서 동작 + 대학에서 채택. <em>Multics의 좋은 아이디어는 Unix가 다 가져갔지만 simple하게 구현.</em></div></details></div>
+<div class="self-check"><details><summary>Highly Concurrent + Event Driven이 무슨 뜻인가?</summary><div>OS는 평상시 메모리에 상주만 하다가 (1) 위에서 응용이 system call로 요청하면 동작 (2) 아래에서 하드웨어 interrupt가 오면 동작. 이 이벤트들은 동시에 발생 가능 → Concurrent. 이벤트가 끝나면 OS는 다시 잠수 → Event Driven.</div></details></div>
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q12 관련:</strong> 3세대에 처음 등장한 OS 기능. CPU scheduling, memory mgmt, protection, spooling은 multi-programming 시대(3세대)에 등장. 이 모두를 '3세대에 처음'이라고 하면 No (이전부터 발전해온 측면이 있음).</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Time-sharing은 3세대 후반(CTSS 1961, Multics 1965, Unix 1969)에 등장. 키워드: response time.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Unix와 Linux/macOS/iOS/Android는 같은 계열. Windows는 다른 계열.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Multics: top-down · 복잡 · 실패 / Unix: bottom-up · simple · 성공.</div>
+</section>
+
+<nav class="prev-next"><a href="index.html"><span class="nav-label">← 목차</span>📚 전체 챕터</a><a href="chapter_2.html" class="right"><span class="nav-label">다음 →</span>🛡️ Ch2: 커널 보호</a></nav>
+</div>
+
+<script></script>
+</body></html>

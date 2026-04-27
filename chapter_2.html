@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch2: 커널 보호 | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>🛡️ 커널 보호 <span class="num">Chapter 2</span></h1>
+  <div class="subtitle">Kernel Protection</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>왜 보호가 필요한가:</strong> 옛날엔 OS와 응용이 같은 메모리 공간 → (1) 응용이 무한루프면 CPU 영원히 못 뺏어옴, (2) 응용이 OS/타 응용 메모리 마음대로 접근 가능. 이 둘이 핵심 위협.</li>
+<li><strong>보호 설계 3축:</strong> (1) <em>Privileged Instruction</em> — 위험 명령은 kernel mode에서만, (2) <em>Memory Protection</em> — MMU 하드웨어가 매 메모리 접근 검사, (3) <em>Timer Interrupt</em> — OS가 강제로 제어권 회수.</li>
+<li><strong>Dual Mode Operation:</strong> CPU에 mode bit 1개 추가. <strong>Kernel mode</strong>(모든 권한) vs <strong>User mode</strong>(제한된 권한). x86은 EFLAGS register에 저장. CPU가 매 명령어마다 모드 체크.</li>
+<li><strong>특권 명령 (Privileged Instructions):</strong> Mode bit 변경, 메모리 접근 설정 변경(PTBR/segment table/TLB), I/O 명령(IN/OUT), 커널 코드 jump. <em>INT는 특권 명령이 아님!</em> (사용자가 trap을 걸어 커널로 진입하는 정상 경로)</li>
+<li><strong>응용이 특권 명령 필요할 때 → System Call:</strong> Trap 명령으로 mode switch (user→kernel). 커널이 검증 후 대신 수행.</li>
+<li><strong>Memory Protection은 MMU가 담당:</strong> Virtual Address(V1) ↔ Physical Address(V2) 분리. MMU가 매 load/store 시 변환 + 권한 체크. 위반 시 page fault → SIGSEGV.</li>
+<li><strong>Timer Interrupt:</strong> 부팅 시 OS가 timer hardware 설정. 주기적 IRQ로 OS가 제어권 회수 → 무한루프 방어.</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용</h2>
+<h3>1. 왜 보호가 필요한가 — Direct Execution의 문제</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>프로텍션이 필요한 이유는 — OS는 컴퓨터를 관리해야 하는 역할인데, 밑에 있는 애플리케이션은 뭔가 싶을까? 그냥 덕분에 만약에 OS의 컴퓨터를 운영하는 시점에 나쁜 일을 하게 받고 그러면 결과적으로 OS가 오염돼서 더 이상 경험적인, 믿을 수 있는 일을 못하겠습니까?</div>
+<p>교수님이 그린 옛날 시나리오 — Direct Execution(직접 실행) 시대:</p>
+<div class="diagram">  OS                                  Program
+  1. Create entry for process list
+  2. Allocate memory for program
+  3. Load program into memory
+  4. Set up stack with argc / argv
+  5. Clear registers
+  6. Execute call main()
+                                       7. Run main()
+                                       8. Execute return from main()
+  9. Free memory of process
+  10. Remove from process list
+
+  → OS가 main 함수로 jump하고 나면 응용이 CPU를 영원히 가져갈 수 있음
+  → OS는 그저 라이브러리에 불과</div>
+<h4>문제점 1: CPU 컨트롤을 OS가 영원히 못 가져옴</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>CPU라는 게 결국 OS의 어셈블리도 그렇고 응용의 어셈블리 코드도 그렇고 막 컴퓨터를 위해서 직접 도입이니까. 직접 실행이 되니까. 그건 다이렉트 익스큐션이라고 합니다. 만약에 메인 함수 내에서 무한루프가 돌면 — 사실상 무한히 컴퓨터를 쓴다고요.</div>
+<h4>문제점 2: 응용이 OS/타 응용 메모리 마음대로 접근</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이 어셈블리 명령어가 왕산 OS의 메모리 주소에다가 라이트를 한다. 이런 식으로 다른 내꺼가 아닌 메모리를 접근할 수 있지 않나요?</div>
+<p>응용 코드가 <code>int *i = kernel_address; *i = 1;</code> 같이 OS 메모리를 마음대로 쓸 수 있음. 응용이 악의적이든 버그가 있든 OS와 시스템이 망가짐.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>커널은 훌륭한 사람들이 짠 코드지만 애플리케이션은 그렇지 않다. 일반 사람들을 짜서 달력 개념들을 믿을 수 있느냐? 못 믿는다. 버그가 있을 수도 있고, 또는 악의적일 수도 있다.</div>
+<h3>2. 보호의 단위 — Process</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이 보호 단위 자체는 일종의 abstraction이에요. 그냥 그 프로그램이 실행할 때 자기 안에서만 권한을 가지고 실행을 하고 — 이 권한이 바깥으로 넘어가지 못하게 막아집니다. 이걸 OS에서는 Process라고 부릅니다.</div>
+<div class="callout"><span class="label">핵심 개념</span>Process는 사용자 관점에선 ‘실행 중인 프로그램의 인스턴스’지만, OS 관점에선 <strong>보호의 단위(unit of protection)</strong>입니다. 각 프로세스는 자기 안에서만 행동할 수 있고 바깥으로 영향을 못 미칩니다.</div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. 게임 핵 같은 건 어떻게 다른 프로세스의 메모리를 건드리는 건가요?</div><div class="a"><strong>A.</strong> 게임 핵이 OS의 권한을 슬쩍 받아서 경계를 넘는 거예요. 우리가 'Privilege Escalation Attack'이라고 표현하는 거. 해커들의 코드가 OS 코드로 변신하면 권한이 높아지고 바운더리를 뚫을 수 있게 돼요. 시스템 보안 영역.</div></div>
+<h3>3. 보호 설계의 3축</h3>
+<p>교수님이 슬라이드에 3번 반복 강조한 보호의 3가지 메커니즘:</p>
+<table>
+<tr><th>축</th><th>해결할 문제</th><th>해법</th></tr>
+<tr><td>1. Privileged Instruction</td><td>응용이 중요 명령(예: 컴퓨터 끄기) 실행 못하게</td><td>특정 명령은 kernel mode에서만 실행 허용</td></tr>
+<tr><td>2. Memory Protection</td><td>응용이 타 응용/커널 메모리 접근 못하게</td><td>MMU 하드웨어가 매 메모리 접근 검사</td></tr>
+<tr><td>3. Timer Interrupt</td><td>응용이 무한루프로 CPU 독차지 못하게</td><td>주기적 timer interrupt로 OS가 제어권 회수</td></tr>
+</table>
+<h3>4. 첫 번째 축: Privileged Instruction & Dual Mode</h3>
+<h4>Naïve 시도 1: 소프트웨어 에뮬레이션</h4>
+<p>응용 명령어를 OS가 매번 시뮬레이터로 검사하면서 실행. 권한 OK면 실행, 아니면 stop.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>우리 컴퓨터에서 배우는 어셈블리를 한가하게 매번 다가오는 시간인데 — 그 한 주간지마다 OS가 권한 체크를 하고 — 당연히 유효해집니다. 너무 느려요.</div>
+<p>실제로 JavaScript, Python 같은 인터프리터 언어가 비슷한 방식. 하지만 OS 전체에 적용하기엔 너무 느림.</p>
+<h4>진짜 해법: 하드웨어 기반 Dual Mode</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이제부터는 CPU가 모드를 두 개를 가지고 있어요. CPU가 실행 중에 그 모드가 둘 중 하나인 거예요. 하나는 커널 모드, 하나는 유저 모드. 이 프로텍션 파트에서 가장 중요한 개념이에요.</div>
+<table>
+<tr><th>Mode</th><th>권한</th><th>실행 주체</th></tr>
+<tr><td><strong>Kernel mode</strong> (mode bit = 0/1)</td><td>모든 권한 — 모든 메모리 R/W, I/O, 디스크 섹터, 패킷 송수신</td><td>OS</td></tr>
+<tr><td><strong>User mode</strong> (mode bit = 1/0)</td><td>제한된 권한. CPU가 매 명령어 검사. 허용된 명령만 실행 가능</td><td>응용 프로그램</td></tr>
+</table>
+<p>x86에서는 mode bit이 <code>EFLAGS</code> register에 저장됨. CPU 하드웨어가 매 명령어 실행 전에 이 mode bit을 체크.</p>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. 이게 사용 모드 체크 때문에 명령어 실행이 느려지지 않나요?</div><div class="a"><strong>A.</strong> 느려지지 않아요. 이거는 emulation 단계가 아니라 CPU가 직접 합니다. CPU가 매번 명령어를 실행하지만 옆에 하드웨어 비트가 하나 더 있어요 — 현재 모드. 그 비트가 user mode일 때 현재 명령어가 'create directory' 명령이면 CPU가 '안 돼' 라고 거부를 해요. 이렇게 하드웨어적으로 만들어놓은 거예요.</div></div>
+<h4>x86은 사실 4단계 (Ring) — 하지만 OS는 2개만 사용</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>S819는 ring 모드를 4개를 만들어 놨지만 — 리눅스, 윈도우즈 같은 OS는 중간에 있는 ring 2와 1을 사용을 안 해요. 하나는 kernel mode (Ring 0), 하나는 user mode (Ring 3)로 쓰는 겁니다.</div>
+<div class="diagram">  Ring 0  ─── Most Privileged ─── kernel (OS)
+  Ring 1  ─── (사용 안 함)
+  Ring 2  ─── (사용 안 함)
+  Ring 3  ─── Least Privileged ─── User Application
+
+  현재 실행 모드 = CPL (Current Privilege Level)</div>
+<h4>Privileged Instructions의 예</h4>
+<p>Kernel mode에서만 실행 가능한 명령들 (= privileged):</p>
+<ul class="flow">
+<li>EFLAGS의 mode bit 자체를 변경하는 명령</li>
+<li>메모리 접근 설정 변경 (PTBR — Page Table Base Register, segment table 수정, TLB 조작)</li>
+<li>I/O 명령 (IN, OUT 등)</li>
+<li>커널 코드로 jump하는 명령</li>
+</ul>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q9 핵심:</strong> 다음 중 privileged가 아닌 것은? <em>INT</em>. INT는 사용자가 trap(syscall)을 발생시켜 커널로 정상 진입하는 명령이라 user mode에서 실행 가능해야 함. 만약 INT가 privileged라면 syscall 자체가 불가능. 다른 4개(PTBR, segment table, IN, TLB 변경)는 모두 privileged.</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>CLI라는 명령은 인터럽트를 disable, STI는 enable. 이게 privileged일까요 unprivileged일까요? 답은 privileged. 왜냐? 인터럽트라는 메커니즘, 타이머 인터럽트가 있어야 OS가 들어올 수 있는데 — 내 인터럽트를 disable해버리면 거기서 타이머 인터럽트가 무료기되겠죠. 그러니까 인터럽트를 disable하는 것은 user에서는 할 수 없는 일로 막아야겠죠.</div>
+<h4>응용이 privileged 명령 써야 할 때 → System Call</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>문제는 — 애플리케이션이 때로는 I/O를 할 필요가 있어요. 텍스트에서 파일 인스을 했다 이럴 때. 그때 user mode에서는 privileged 명령을 실행 못하죠. Kernel mode에서 실행할 수 있어요. 그럼 그때 애플리케이션은 어떻게 해야 할까요? 부탁을 하죠. 커널한테 privileged 명령을 실행해달라고 요청을 해야 합니다.</div>
+<p>이 부탁의 인터페이스가 <strong>System Call</strong>. 응용이 OS에게 privileged 명령을 대신 실행해달라고 요청하는 인터페이스의 모음이 system call API.</p>
+<ul>
+<li><strong>Win32 API</strong> — Windows</li>
+<li><strong>POSIX API</strong> — UNIX/Linux/macOS 등 (Unix 계열의 통일된 인터페이스)</li>
+<li><strong>Java API</strong> — JVM</li>
+</ul>
+<h3>5. 두 번째 축: Memory Protection</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>두 번째로 메모리 프로텍션은 마찬가지로 남의 메모리를 마음대로 접근 못하게 해주는 방법이 있어야 되잖아요. 소프트웨어 베이스로 커널이 모든 메모리 접근에 직접 관여하는 방식도 있지만, 마찬가지로 되게 느려요.</div>
+<p>결론: 하드웨어 기반(MMU) 메모리 보호. 모든 load/store 명령에 대해서 MMU가 개입해서 검사.</p>
+<h4>핵심 컨셉: V1 vs V2 구분</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>어드레스 스페이스를 발굴하는 것입니다. V1과 V2를 구분해주고 분리해주고 — 애플리케이션 프로세스는 V1에 대해서는 자유롭게 액세스를 하지만, V1이 실제 기술이 어떻게 연결되는지에 대해서 연결 과정을 커넥션에서 모듈로 진행을 해서 — 결과적으로 메모리 프로텍션이라는 것을 개봉을 해줘요.</div>
+<div class="diagram">     V1 (응용이 보는 가상 주소)        V2 (실제 물리 주소)
+                ┌────────┐
+       App ───→ │  MMU   │ ───→ DRAM
+       (가상)   │ 변환+  │      (물리)
+                │ 검사   │
+                └────────┘
+                    │
+                    ↓ 위반 시
+              Exception (Page Fault)</div>
+<h4>Page Fault 흐름</h4>
+<p>응용이 잘못된 메모리 접근 → MMU가 page fault exception 발생 → 커널의 page fault handler 호출 → 검사 후 잘못이면 SIGSEGV로 프로세스 종료.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>여러분들 폰컷 코딩할 때 이런 식으로 NULL 포인터에 NULL 변수에 넣어서 NULL pointer reference 오퍼레이션을 수행하죠. 그러면 이렇게 여러분들의 폰은 NULL pointer dereference 같은 메시지가 나오죠. 그 이유는 내부적으로 그런 분들이 발생해서, 3번을 실행하는 시점에 — 다른 이유가, 너는 네가 접근하는 메모리주소가 illegal한데 — page fault exception이 일하시고요. 이 exception을 실행하는 과정에서 OS가 SIGSEGV를 보내줘요.</div>
+<p>디테일은 ‘Address Translation’ 챕터(Ch 7~9)에서 자세히 다룸. 지금은 ‘MMU가 매 메모리 접근에 변환+검사한다’는 컨셉만 이해.</p>
+<h3>6. 세 번째 축: Timer Interrupt</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>애플리케이션이 while loop으로 돌아서 컨트롤을 CPU에서 계속 사용하고 있을 때, OS가 어떻게 가져올 수 있습니까? while privileged instruction을 이용해서 컨트롤하면 되는 거 아니에요? 아니에요. while처럼 예를 들면 컴퓨션 instruction, 컴퓨션 점프 instruction 이런것들은 다 user mode에서 실행할 수 있는 명령이에요. 그러니까 while loop 같은 게 앞에 나오는 메소드로는 보호가 안 돼요.</div>
+<p>해법: <strong>타이머 하드웨어의 도움</strong>. 부팅 시 OS가 timer hardware를 설정 → 주기적(예: 1ms마다)으로 인터럽트 발생 → CPU가 하던 일 멈추고 OS의 interrupt handler로 진입.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>CPU가 user mode 명령을 실행하고 있어도 — 인터럽트라는 메커니즘은 그게 발생하면 현재 하던 일을 멈추고 OS가 실행이 됩니다. 그러니까 while loop에 언제든지 빠져도 알람을 주기적으로 설정하니까, 예를 들면 1ms마다 알람을 받아서 OS가 1ms마다 실행을 해서 — 너 괜찮은가 확인해보고 괜찮은 건 다시 돌아가고, 안되겠는데 OS가 통화를 종료시킨다 이런 컨트롤을 하는 겁니다.</div>
+<h3>7. 정리: Dual Mode Execution이 모든 보호의 기반</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>OS는 dual mode execution이라는 것을 사용해서 — 평상시에는 user level application이 user mode에서 실행을 하다가 — trap 또는 hardware exception, interrupt 등이 발생했을 때 그때는 중간계층에 있는 kernel을 실행하게 되고, kernel mode에서 실행하게 되는 — 저항 메커니즘의 형태로 컴퓨터가 공작합니다. 그것을 활용해서 OS가 protection을 제공하고 있는 거예요.</div>
+<div class="diagram">                       ┌────────────────┐
+   User-level          │ APP  APP  APP  │
+   (mode bit = 1)      └────────┬───────┘
+                                │ trap (INT/SYSCALL)
+   ═══════════════════════════════════════════
+                       ┌────────▼───────┐
+   Kernel-level        │  System Call   │
+   (mode bit = 0)      │   Handler      │ ← privileged 명령 실행
+                       └────────────────┘
+                                ↑
+                    Hardware (timer, disk) → interrupt</div>
+</section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>OS가 응용으로부터 보호받기 위해 필요한 3가지 메커니즘은?</summary><div>(1) <em>Privileged Instruction</em> — 위험 명령은 kernel mode에서만. (2) <em>Memory Protection</em> — MMU로 메모리 보호. (3) <em>Timer Interrupt</em> — OS가 강제로 제어권 회수 (무한루프 방어).</div></details></div>
+<div class="self-check"><details><summary>Dual Mode Operation에서 mode bit는 어디 저장되는가?</summary><div>x86에서는 EFLAGS register. CPU가 매 명령어 실행 전에 mode를 체크하여 user mode면 privileged 명령을 차단.</div></details></div>
+<div class="self-check"><details><summary>INT 명령이 특권 명령이 <em>아닌</em> 이유는? (Q9 핵심)</summary><div>INT는 사용자 코드가 trap을 발생시켜 kernel로 정상적으로 진입하는 메커니즘. 만약 INT가 privileged면 user 코드가 syscall을 호출할 방법이 없어짐. 다른 PTBR/segment table/IN/TLB는 모두 privileged.</div></details></div>
+<div class="self-check"><details><summary>CLI(인터럽트 disable)가 privileged인 이유는?</summary><div>Timer interrupt가 OS의 컨트롤 회수 메커니즘. user가 CLI로 인터럽트를 끌 수 있다면 timer interrupt를 막아 OS가 영원히 못 들어옴. 그래서 CLI/STI는 반드시 privileged.</div></details></div>
+<div class="self-check"><details><summary>MMU의 역할을 한 줄로 설명하시오.</summary><div>매 load/store 명령에 대해 가상→물리 주소 변환을 수행 + 보호 검사. invalid 시 exception (page fault) 발생.</div></details></div>
+<div class="self-check"><details><summary>Process는 단순 ‘실행 중인 프로그램’이 아니다. OS 관점에서 무엇인가?</summary><div>OS 관점에서 Process는 <strong>보호의 단위(unit of protection)</strong>. 각 프로세스는 자기 안에서만 행동 가능. 바깥으로 영향을 못 미친다는 illusion을 OS가 제공.</div></details></div>
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q9:</strong> 다음 중 privileged 아닌 것 = INT. 나머지(PTBR, segment table, IN, TLB 변경)는 모두 privileged.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Mode bit은 EFLAGS register에 저장 (x86). 0 = kernel, 1 = user (또는 그 반대) — 시스템마다 다름.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>응용이 I/O 같은 privileged 명령 필요할 때 → system call로 커널에 부탁.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Memory Protection은 MMU 하드웨어가 담당. 매 load/store에 검사.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>CLI/STI는 privileged. 안 그러면 user가 timer interrupt를 끄고 CPU 독차지 가능.</div>
+</section>
+
+<nav class="prev-next"><a href="chapter_1.html"><span class="nav-label">← 이전</span>🖥️ Ch1: 운영체제 개요</a><a href="chapter_3.html" class="right"><span class="nav-label">다음 →</span>⚡ Ch3: 인터럽트·시스템콜·업콜</a></nav>
+</div>
+
+<script></script>
+</body></html>

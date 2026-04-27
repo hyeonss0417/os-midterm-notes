@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>🎯 중간고사 핵심 정리 | OS</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+
+.q-block{margin-bottom:24px;border-bottom:1px solid var(--border);padding-bottom:18px}
+.q-block h3{color:var(--accent-2);margin-bottom:12px;font-size:18px}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>🎯 중간고사 핵심 정리 + 기출/예상 문제집</h1>
+  <div class="subtitle">Past xv6 Midterm 38문항 + 예상 12문항 + 핵심 체크리스트</div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+<a href="index.html" class="home">📚 목차</a>
+<a href="#summary">⭐ 챕터별 요약</a>
+<a href="#past-exam">📋 기출 분석</a>
+<a href="#practice">🔥 예상 문제</a>
+<a href="#check">✅ 시험 직전 체크리스트</a>
+</div></div>
+
+<div class="wrap">
+<section id="summary"><h2><span class="icon">⭐</span>챕터별 한 줄 요약</h2>
+<div class="diagram">
+Ch 1  운영체제 개요 — (1) Application/System/Implementation 3관점, (2) Virtualization/Concurrency/Persistence 3PCE, (3) Multics vs Unix
+Ch 2  보호 — Privileged Instruction + Memory Protection + Timer Interrupt. Dual mode, syscall
+Ch 3  3가지 user→kernel 전환: Interrupt(외부 HW), Exception(예외), System Call(요청). xv6 trap.c, syscall.c
+Ch 4  프로세스 = 보호 단위. PCB, 5 states (RUNNABLE/RUNNING/SLEEPING/ZOMBIE), Context switch, fork/exec/wait, Policy vs Mechanism
+Ch 5  스케줄링: FIFO → SJF (turnaround optimal) → STCF (preemptive) → RR (response time) → MLFQ (학습 + boost로 starvation 방지)
+Ch 6  VM API: Lampson indirection. malloc/free/brk/sbrk/mmap. Shared/Private × File/Anonymous = 4 mapping 종류
+Ch 7  주소변환: Static(SW) vs Dynamic(MMU) relocation. Fixed → Base+Bound → Segmentation. Internal vs External fragmentation
+Ch 8  Paging: VPN/PFN, PTE bits (P/R-W/U-S/A/D), Demand paging, Page fault (major/minor/invalid), CoW, Memory-mapped file
+Ch 9  Linear PT (4MB) 너무 크다 → Hybrid (PT per segment) → Multi-level PT (page directory). TLB로 변환 가속화. ASID, Shootdown, VIPT
+</div>
+</section>
+<section id="past-exam"><h2><span class="icon">📋</span>기출 분석 (xv6 Past Midterm)</h2>
+<p style="color:var(--muted);margin-bottom:14px">총 38문항 · O/X(Q1-14) + 단답 + 계산. 답을 가린 후 풀어보고 ‘풀이 보기’를 클릭해 확인하세요.</p>
+<div class="q-block"><h3>📝 Part 1: O/X (Q1-14)</h3>
+<div class="self-check"><details><summary><strong>Q1.</strong> trap.c에서 timer interrupt 시 yield()를 호출하는 코드 — time sharing 구현용</summary><div><strong>Yes.</strong> Timer IRQ 발생 시 RUNNING 프로세스가 yield() 호출 → ready queue 끝으로 + scheduler 호출 → time-sharing 강제.</div></details></div>
+<div class="self-check"><details><summary><strong>Q2.</strong> usys.S의 SYSCALL(name) 매크로는 system call <strong>handler</strong>를 정의한다</summary><div><strong>No.</strong> 이 매크로는 <strong>사용자 측 stub</strong>을 만든다 (user mode에서 실행, %eax에 syscall 번호 + INT 명령). 실제 커널 측 핸들러는 <code>syscall.c</code>의 <code>sys_*()</code> 함수들.</div></details></div>
+<div class="self-check"><details><summary><strong>Q3.</strong> swtch.S는 callee-saved registers만 저장한다 (caller-saved는 컴파일러가 저장)</summary><div><strong>Yes.</strong> C calling convention에 따라 caller-saved register는 함수 호출 직전에 호출자가 저장. swtch()는 callee-saved (ebp, ebx, esi, edi)만 저장.</div></details></div>
+<div class="self-check"><details><summary><strong>Q4.</strong> scheduler()는 매 스케줄링 시 처음부터 재실행된다</summary><div><strong>No.</strong> sched() → swtch() → scheduler 컨텍스트로 복귀할 때, swtch() 호출 직후에서 이어서 실행. loop 안에서 다음 iteration.</div></details></div>
+<div class="self-check"><details><summary><strong>Q5.</strong> fork()로 만든 새 프로세스의 trap frame IP는 trapret, context IP는 forkret</summary><div><strong>Yes.</strong> 자식이 처음 스케줄될 때 swtch()로 forkret으로 점프 → forkret이 trap frame을 사용해 trapret으로 복귀 → 사용자 모드로 진입.</div></details></div>
+<div class="self-check"><details><summary><strong>Q6.</strong> scheduler()의 호출자(mpmain)는 ptable.lock을 이미 갖고 있어야 한다</summary><div><strong>No.</strong> 호출자는 lock을 갖지 않음. scheduler() 내부에서 acquire(&ptable.lock)을 호출.</div></details></div>
+<div class="self-check"><details><summary><strong>Q7.</strong> DMA 사용 시 CPU가 직접 I/O 장치 ↔ 메모리 데이터 교환을 수행한다</summary><div><strong>No.</strong> DMA의 핵심은 CPU 개입 없이 DMA 컨트롤러가 데이터 이동. CPU는 다른 일을 할 수 있다.</div></details></div>
+<div class="self-check"><details><summary><strong>Q8.</strong> Segmentation은 base+bounds를 segment 단위로 적용. plain base+bounds 대비 internal fragmentation 제거에 효과적</summary><div><strong>Yes.</strong> Plain base+bound는 한 프로세스 전체를 한 partition에 → 사용 안 한 부분 다 internal frag. Segmentation은 code/heap/stack을 따로 → 각 segment는 자기 사이즈만 → internal frag 줄어듦.</div></details></div>
+<div class="self-check"><details><summary><strong>Q9.</strong> PTBR/segment table/INT/IN/TLB 변경 명령은 모두 특권 명령이다</summary><div><strong>No.</strong> <code>INT</code>는 사용자가 trap을 일으키는 명령으로 특권 명령이 <strong>아니다</strong>. 나머지 4개(PTBR, segment table, IN, TLB)는 특권 명령.</div></details></div>
+<div class="self-check"><details><summary><strong>Q10.</strong> SJF, Priority scheduling, MLFQ(no priority boost) — 셋 다 starvation 가능</summary><div><strong>Yes.</strong> SJF: 짧은 작업이 계속 들어오면 긴 작업 굶음. Priority: 높은 우선순위 흐름 끊임없으면 낮은 건 못 실행. MLFQ no boost: 한번 낮아진 우선순위가 다시 안 올라옴.</div></details></div>
+<div class="self-check"><details><summary><strong>Q11.</strong> Signal은 I/O device가 CPU에 알리는 메커니즘이다</summary><div><strong>No.</strong> Signal은 kernel이 user process에 알리는 메커니즘 (user-level upcall). I/O→CPU 알림은 <strong>interrupt</strong>.</div></details></div>
+<div class="self-check"><details><summary><strong>Q12.</strong> CPU scheduling, memory mgmt, protection, spooling, device driver, file system 모두 3세대에 처음 등장</summary><div><strong>No.</strong> CPU scheduling, memory mgmt, protection, spooling은 더 이른 시기부터 발전 가능. ‘all six가 3세대에 처음’은 정확하지 않음.</div></details></div>
+<div class="self-check"><details><summary><strong>Q13.</strong> Memory-mapped file with private mapping → 변경 사항이 같은 파일을 매핑한 다른 프로세스에 보인다</summary><div><strong>No.</strong> Private mapping은 file에 대해 copy-on-write. 변경은 작성한 프로세스에만 보이고 file에도 안 써짐. 다른 프로세스에 안 보임.</div></details></div>
+<div class="self-check"><details><summary><strong>Q14.</strong> Upcall은 보호된 프로시저 호출로, OS가 사용자 프로세스를 위해 특권 명령을 실행한다</summary><div><strong>No.</strong> Upcall은 반대 방향: <strong>kernel → user mode handler</strong> 알림 (예: UNIX signal handler). 사용자 코드가 특권 명령을 실행하게 해주는 게 아니다.</div></details></div>
+</div>
+<div class="q-block">
+    <h3>📝 Part 2: 단답형 (Q15-22) — Process State Diagram</h3>
+    <div class="self-check"><details><summary><strong>Q15-17.</strong> 프로세스 상태도 빈 칸 3개?</summary><div>
+      Q15 = <strong>RUNNABLE</strong> (Ready), Q16 = <strong>RUNNING</strong>, Q17 = <strong>SLEEPING</strong> (Blocked). xv6 용어로 답하면 +3점 보너스.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q18.</strong> 잘못된 (이벤트번호 - 이벤트명) 페어?</summary><div>
+      잘못된 페어: <strong>(3) - sleep</strong>. (3)은 yield/preempt. (5)가 sleep/I/O wait.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q19.</strong> 잘못된 (이벤트 - syscall) 페어?</summary><div>
+      잘못된: <strong>(2) - main()</strong> (main()은 syscall 아님), <strong>(6) - brk()</strong> (brk()는 메모리 할당, I/O 완료 아님).
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q20.</strong> 자식 B가 ZOMBIE가 될 수 <em>없는</em> 시나리오?</summary><div>
+      답: 부모 A가 B 종료 전에 먼저 종료 (B는 init reparent → reap), 부모 A가 wait() 호출 중일 때 B 종료 (즉시 reap). 두 경우 모두 zombie 안 됨.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q21.</strong> Non-preemptive에서 CPU 스케줄링 시점?</summary><div>
+      답: <strong>(3), (4), (5)</strong> — yield, exit, I/O wait. 자발적 양보 시점만.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q22.</strong> Preemptive에서 CPU 스케줄링 시점?</summary><div>
+      답: <strong>(1), (3), (4), (5), (6)</strong> — 위 + (1) spawn(새 작업), (6) I/O complete (wakeup된 작업이 우선순위 높으면 preempt).
+    </div></details></div>
+    </div>
+
+    <div class="q-block">
+    <h3>📝 Part 3: 계산 (Q23-25) — Scheduling</h3>
+    <div class="self-check"><details><summary><strong>Q23.</strong> FCFS / SJF / STCF 평균 response/turnaround</summary><div>
+      FCFS: response = 3, turnaround = 6.5<br>
+      SJF: response = 2.25, turnaround = 5.75<br>
+      STCF: response = 1, turnaround = 5
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q24.</strong> MLFQ (3 queues, TS=1, no boost) 평균</summary><div>
+      답: response = <strong>0</strong>, turnaround = <strong>7.25</strong>. 모든 작업이 도착 즉시 최상위 큐로 → 즉시 실행 → response 0.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q25.</strong> 위 + Priority Boost (매 5단위, Q1→Q0 순서)</summary><div>
+      답: response = <strong>0.25</strong>, turnaround = <strong>7.75</strong>. Boost가 약간의 추가 오버헤드.
+    </div></details></div>
+    </div>
+
+    <div class="q-block">
+    <h3>📝 Part 4: 계산 (Q26-30) — Page Tables</h3>
+    <p style="background:var(--code);padding:10px;border-radius:6px;font-size:14px;color:var(--text-2)">시스템: 38-bit virtual address, page size = 2 KB</p>
+    <div class="self-check"><details><summary><strong>Q26.</strong> 시스템이 주소화 가능한 최대 physical memory 크기?</summary><div>
+      답: <strong>128 MB</strong> = 2^27 B. PFN이 26-bit이면 2^26 frames × 2 KB = 128 MB.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q27.</strong> Linear page table로 한 주소공간 표현 시 메모리?</summary><div>
+      답: <strong>524,288 KB = 512 MB</strong>. VPN bits = 38-11 = 27, 따라서 2^27 entries × 4B = 2^29 B = 512 MB.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q28.</strong> 3-level page table로 변경. VA 분할 비트수?</summary><div>
+      답: PD1 = <strong>9 bit</strong>, PD2 = <strong>9 bit</strong>, PT = <strong>9 bit</strong>, offset = <strong>11 bit</strong>. 한 page에 2KB/4B = 512 = 2^9 PTE.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q29.</strong> 한 page-table page에 들어가는 PTE 수?</summary><div>
+      답: <strong>2^9 = 512 entries</strong>.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q30.</strong> 주어진 sparse 주소공간을 3-level로 표현 시 page 수?</summary><div>
+      답: <strong>121 pages</strong>. PD1 1개 + 활성 PD2들 + 활성 PT들 + 데이터 page들의 합.
+    </div></details></div>
+    </div>
+
+    <div class="q-block">
+    <h3>📝 Part 5: Segmentation + Paging (Q31-32)</h3>
+    <p style="background:var(--code);padding:10px;border-radius:6px;font-size:14px;color:var(--text-2)">32-bit VA: [Seg(4) : VPN(?) : Offset(?)]. Segment table, PTE 주어짐.</p>
+    <div class="self-check"><details><summary><strong>Q31.</strong> Page size?</summary><div>
+      답: <strong>64 KB</strong>. Offset bit 수에서 계산.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q32.</strong> 가상주소 A~E를 물리주소로 변환</summary><div>
+      A. read 0x00001234 = <strong>0xA1234</strong> (segment valid + page valid)<br>
+      B. read 0x1000abcd = <strong>invalid (segmentation fault)</strong><br>
+      C. write 0x2002babe = <strong>0x1BABE</strong><br>
+      D. write 0x4003beef = <strong>segment violation (no write perm)</strong><br>
+      E. write 0x2011ceed = error in question (full credit)
+    </div></details></div>
+    </div>
+
+    <div class="q-block">
+    <h3>📝 Part 6: TLB & Memory Access Analysis (Q33-38)</h3>
+    <p style="background:var(--code);padding:10px;border-radius:6px;font-size:14px;color:var(--text-2)">
+    <code>volatile int a[4096], b[4096], c[4096];</code><br>
+    <code>for(i=0;i&lt;4096;i++) for(j=0;j&lt;4096;j++) c[i] = a[i] + b[j];</code><br>
+    Page size = 4 KB. Each array = 16 KB = 4 pages.
+    </p>
+    <div class="self-check"><details><summary><strong>Q33.</strong> Static relocation 시 a/b/c 메모리 접근 횟수?</summary><div>
+      답: <strong>4096 × 4096 × 3</strong>. 각 iteration에서 a[i], b[j], c[i] = 3번 메모리 접근. 변환 없음.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q34.</strong> Base+bound 시?</summary><div>
+      답: <strong>3 × 2^24</strong>. Base+bound도 변환은 register — 메모리 접근 추가 없음.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q35.</strong> Linear page table 시?</summary><div>
+      답: <strong>4096 × 4096 × 3 × 2</strong>. PTE 읽기 1번 + 데이터 접근 1번 = 매 데이터 접근당 2번.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q36.</strong> Data TLB access 총 횟수?</summary><div>
+      답: <strong>3 × 2^24</strong>. 모든 데이터 load/store가 TLB lookup 발생.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q37.</strong> Data TLB miss (infinite TLB)?</summary><div>
+      답: <strong>12</strong>. a/b/c 각 4 pages = 12 unique pages. Infinite TLB이므로 cold miss 12번.
+    </div></details></div>
+    <div class="self-check"><details><summary><strong>Q38.</strong> TLB 사용 시 메모리 접근?</summary><div>
+      답: <strong>(4096 × 4096 × 3) + 12</strong>. TLB hit는 변환에 메모리 접근 없음 → 데이터 접근만. TLB miss 12번에 PTE 읽기 1번씩.
+    </div></details></div>
+    </div>
+    </section>
+<section id="practice"><h2><span class="icon">🔥</span>예상 문제 (실력 점검용)</h2>
+
+<div class="self-check"><details><summary><strong>P1.</strong> Process A가 fork()로 B 생성. B 즉시 exit. A는 wait() 안 하고 영원히 실행. 시스템 상태?</summary><div>
+B는 <strong>ZOMBIE</strong>로 남는다. A가 wait() 안 하므로 reap 안 됨. A까지 종료하면 B는 init으로 reparent되어 reap.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P2.</strong> CR3와 satp 역할? 어떤 명령으로 변경 가능?</summary><div>
+<strong>CR3</strong>(x86), <strong>satp</strong>(RISC-V) = Page Table Base Register. 현재 프로세스의 page table 시작 주소. Context switch 시 변경. 변경 명령은 <strong>privileged</strong>.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P3.</strong> Copy-on-Write가 fork()에 어떻게 도움?</summary><div>
+Naive fork()는 부모 주소공간 전체 복사 → 비싸다. CoW: 부모 page를 share + RO mark → write 시점에만 copy. exec() 전이면 거의 무료.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P4.</strong> TLB shootdown은 왜 필요? 비용은?</summary><div>
+Multi-core에서 한 core가 PT 수정 시 다른 core의 TLB에 stale entry가 남음. HW가 자동 coherence 안 함 → IPI(Inter-Processor Interrupt)로 invalidate. IPI는 수백 cycle.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P5.</strong> Demand paging의 trade-off?</summary><div>
+장점: 메모리 사용↓, 시작시간↓, 더 많은 프로세스. 단점: 첫 접근에 page fault → disk I/O로 느림 (major fault). Working set보다 메모리 작으면 thrashing.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P6.</strong> Internal vs External fragmentation 메커니즘?</summary><div>
+<strong>Internal:</strong> Fixed partition, Paging의 마지막 page, Segmentation heap 내부.<br>
+<strong>External:</strong> Base+bound, Segmentation. Paging은 external 없음.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P7.</strong> MLFQ에서 priority boost 없으면 어떤 공격?</summary><div>
+Time slice 끝나기 직전 의도적 yield → 우선순위 유지하며 CPU 100% 차지. R4(allotment 기반) + R5(boost)가 함께 막음.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P8.</strong> Multi-level page table walk의 캐시 비용?</summary><div>
+N-level PT는 N번의 메모리 access (PTE 읽기) + 1번의 data access. 각 단계에서 cache miss 가능. Modern CPU는 page walk caches (PWC)를 둠.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P9.</strong> Round Robin time slice 너무 짧으면? 너무 길면?</summary><div>
+짧음: Context switch 오버헤드↑. 김: Response time↑. 보통 10~100ms.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P10.</strong> ASID 없는 시스템에서 context switch 시?</summary><div>
+TLB 전체 flush. 새 프로세스 첫 메모리 접근들은 모두 TLB miss → 성능 저하. ASID는 각 entry에 process ID tag → flush 없이 다른 프로세스 entry와 공존.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P11.</strong> System call에서 caller 파라미터 검증 이유?</summary><div>
+악의적 user가 kernel 메모리 주소를 포인터로 넘기거나 권한 없는 fd를 넘길 수 있음. 검증 안 하면 보안 hole.
+</div></details></div>
+
+<div class="self-check"><details><summary><strong>P12.</strong> Software-managed vs Hardware-managed TLB?</summary><div>
+SW: TLB miss → OS trap → PT walk → TLB load. PT format 자유. 단점: 매 miss 비용. HW: MMU 직접 walk. PT format이 HW 종속. 빠름.
+</div></details></div>
+
+</section>
+<section id="check"><h2><span class="icon">✅</span>시험 직전 체크리스트</h2>
+<div class="diagram">□ Process state diagram의 6개 전이 (1-6) 확실히 외움 (xv6 용어로!)
+□ Q21/Q22: non-preemptive (3,4,5) vs preemptive (1,3,4,5,6)
+□ FCFS/SJF/STCF/RR/MLFQ 각각 Gantt chart 그려서 metric 계산 가능
+□ MLFQ priority boost 유무에 따른 starvation 차이
+□ Page table 크기 계산: 2^VPN × PTE_size
+□ Multi-level: 한 page에 들어갈 PTE 수 = page_size / PTE_size = 2^k → 각 level이 k bit
+□ Memory access 횟수: Static = 1, Linear PT = 2, N-level = N+1, with TLB hit = 1, TLB miss = N+1
+□ Internal vs External fragmentation 발생 메커니즘
+□ Privileged instruction: PTBR, TLB, segment table, IN/OUT 등 — INT는 아님!
+□ Signal vs Interrupt vs Upcall 방향 (kernel↔user)
+□ Memory mapping 4 종류 (Shared/Private × File/Anon)와 변경 가시성
+□ DMA 정의 (CPU 개입 X)
+□ swtch.S는 callee-saved만 저장
+□ scheduler()는 매번 처음부터 재실행 X (loop 안)
+□ ZOMBIE 안 되는 시나리오: 부모가 먼저 죽거나 wait() 중
+</div>
+</section>
+</div></body></html>

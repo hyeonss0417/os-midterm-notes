@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch4: 프로세스 (CPU 가상화) | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>⚙️ 프로세스 (CPU 가상화) <span class="num">Chapter 4</span></h1>
+  <div class="subtitle">Process — Virtualizing the CPU</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a><a href="#interactive">시뮬레이터</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>Process = 실행 중인 프로그램의 인스턴스 + OS의 보호 단위.</strong> CPU context(레지스터) + OS 자원(주소공간, 열린 파일) + 정보(PID, state, owner)를 갖는다.</li>
+<li><strong>CPU 가상화의 핵심:</strong> 각 프로세스가 자기만의 CPU를 독점하는 환상. 실제로는 timer interrupt로 OS가 CPU를 빼앗아 다른 프로세스에 할당 (Time-sharing).</li>
+<li><strong>Multi-tasking 2가지:</strong> (1) <em>Cooperative</em> — yield()로 자발적 양보 (협력적이어야만 됨). (2) <em>True multitasking</em> — Timer IRQ로 강제 전환 (현대 OS는 이 방식).</li>
+<li><strong>Process State 5가지 (xv6 용어):</strong> EMBRYO → <strong>RUNNABLE(Ready)</strong> → <strong>RUNNING</strong> → <strong>SLEEPING(Blocked)</strong> → <strong>ZOMBIE(Exit)</strong>. 시험 필수!</li>
+<li><strong>Context Switch:</strong> A→B 전환 시 user context는 kernel stack에 저장(<em>trapframe</em>), kernel context는 PCB에 저장(<em>context</em>). xv6는 sched()→swtch()→scheduler context→swtch()→다음 프로세스 (한번 더 거쳐감).</li>
+<li><strong>fork() 핵심:</strong> 부모를 그대로 복제(쌍둥이). 같은 메모리 내용, 독립된 프로세스. fork() return값으로 구분 — 부모: child PID, 자식: 0.</li>
+<li><strong>exec() 핵심:</strong> 새 프로세스 안 만듦. 현재 프로세스를 새 프로그램으로 <em>탈바꿈</em>. fork()+exec() 조합으로 shell이 새 프로그램 실행. Windows의 CreateProcess() = fork()+exec().</li>
+<li><strong>wait()의 진짜 역할:</strong> 자식의 종료를 기다리는 것 + <em>자식의 잔재를 reap(수거)</em>. wait() 안 하면 자식이 ZOMBIE로 남음.</li>
+<li><strong>IPC 2가지:</strong> Message Passing(pipe, socket, FIFO) vs Shared Memory.</li>
+<li><strong>Policy vs Mechanism 분리:</strong> OS 디자인 핵심 원칙. Mechanism(어떻게)과 Policy(무엇을)를 분리하면 모듈화/확장성↑.</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용</h2>
+<h3>1. Process란 무엇인가</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>프로그램 — 컴파일에서 만든 binary는 그냥 파일을 풀린거고, 그런 파일에 대해서는 OS는 사실은 아니다 그냥 파일이 돼요. 얘를 실행할 때 그때부터 OS가 되기 시작합니다. 프로세스가 한다는 거에요. 프로세스가 되고 그때부터 OS가 여러가지 매니지먼트를 해요.</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>프로세스는 protection의 단위에요. 프로세스 안에서 protection이 됩니다. 프로세스라는 영역을 넘는다는 게 되게 어려워요.</div>
+<p>Process가 갖는 정보:</p>
+<ul><li><strong>CPU context</strong> — 실행 중이니까 register들 (IP, SP, etc.)</li><li><strong>OS resources</strong> — address space, open files</li><li><strong>식별 정보</strong> — PID, parent PID, owner, state</li></ul>
+<h3>2. CPU 가상화 — 각 프로세스가 CPU를 독점한다는 환상</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>OS가 각 프로세스가 자기만의 CPU(와 메모리)를 가진 듯한 환상을 제공해요. CPU는 하나지만 OS가 온갖 방법을 사용해서 각 프로세스가 자신만의 CPU를 가진 것처럼 변화시켜요.</div>
+<p>실제 동작 — 시간을 잘게 쪼개서 번갈아 실행:</p>
+<div class="diagram">   Code A     OS    Code B    OS    Code A    OS    Code B  ...
+   ─────────────────────────────────────────────────────→ time
+       ↑          ↑         ↑          ↑         ↑
+       yield()   yield()   yield()   ...
+       (Cooperative multitasking)
+
+   Code A     OS    Code B    OS    Code A    OS    Code B  ...
+   ─────────────────────────────────────────────────────→ time
+       ↑          ↑         ↑          ↑         ↑
+     Timer IRQ Timer IRQ
+       (True multitasking — 현대 OS)</div>
+<h4>Cooperative vs True Multitasking ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>가끔 심심할 때 시험 문제 내는 것 중에 하나가 Cooperative multitasking, True multitasking 이 용어에요.</div>
+<table>
+<tr><th>방식</th><th>전환 트리거</th><th>문제점</th></tr>
+<tr><td>Cooperative</td><td>프로세스가 yield() 자발적 호출</td><td>한 프로세스가 무한루프 → OS 무력</td></tr>
+<tr><td>True (preemptive)</td><td>Timer IRQ로 강제 전환</td><td>없음 — 현대 OS는 모두 이 방식</td></tr>
+</table>
+<h4>I/O까지 고려한 Multitasking</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>CPU의 활용률을 높이려고 — 프로세스 A가 disk read 요청을 보냈어요. 그러면 프로세스 A는 기다려야 돼요. 그때 다른 프로세스 B가 돌습니다. 그러다가 disk interrupt가 발생하면 프로세스 A가 다시 실행한다.</div>
+<div class="diagram">  Process A: read(disk)         ← syscall, A는 block
+  ─────┐
+       │  OS Code (handle read)
+       └───→ Process B 실행
+                ↓
+                Disk Interrupt 도착
+                ─────┐
+                     │ OS handler (mark A runnable)
+                     └───→ B 계속 또는 A 다시 실행 (스케줄러 결정)</div>
+<h3>3. Process State Transitions ★ — 시험 필수</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이 컴퓨터에 동작하는 프로세스들은 다 이 세 가지 state에 포함되는 애들이 다 프로세스인데 — 그 중에서 RUNNING은 코어의 개수만큼이면 한 개겠죠. 그리고 READY냐 BLOCKED냐 이렇게 됩니다.</div>
+<div class="diagram">   ┌──────────┐
+   │ CREATED  │ ← fork()로 처음 생성
+   └────┬─────┘
+        │ admit
+   ┌────▼──────┐    scheduled       ┌──────────┐    exit()    ┌──────┐
+   │   READY   │ ─────────────────→ │ RUNNING  │ ───────────→ │ EXIT │
+   │(RUNNABLE) │ ←───────────────── │(RUNNING) │              │(ZOMB)│
+   └─────┬─────┘  yield/preempt     └────┬─────┘              └──────┘
+         │                               │
+         │ I/O complete                  │ I/O wait / sleep()
+         │                               ▼
+         │                         ┌──────────┐
+         └───────────────────────  │ BLOCKED  │
+                                   │(SLEEPING)│
+                                   └──────────┘</div>
+<p>xv6 용어로 외우기: <strong>EMBRYO → RUNNABLE → RUNNING → SLEEPING → ZOMBIE</strong></p>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q15-17 (단답형):</strong> 빈 칸 3개 = RUNNABLE / RUNNING / SLEEPING. xv6 용어로 답하면 +3 보너스.</div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. Single-core CPU에서 RUNNING 상태인 프로세스 개수는?</div><div class="a"><strong>A.</strong> 1개. 코어가 1개니까. RUNNABLE은 그 외 N개 가능.</div></div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. 프로세스가 종료할 때 RUNNING에서 EXIT로 가는 이유는? READY에서 EXIT 가지 않는 이유?</div><div class="a"><strong>A.</strong> exit()은 syscall이라서 자기 코드가 직접 실행 중일 때만 호출 가능. 즉 RUNNING 상태에서만. READY는 ‘실행될 수 있는 상태’이지 ‘실행 중’이 아님.</div></div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. yield()는 어떤 상태로 갈까?</div><div class="a"><strong>A.</strong> yield()는 RUNNING → READY로 감. ‘난 단지 양보하려고 한 거고 나는 여전히 실행 가능하다’는 의미. 반면 sleep() 같은 시스템콜은 RUNNING → BLOCKED.</div></div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q21 (Non-preemptive에서 스케줄링 발생 시점):</strong> (3) yield/preempt, (4) exit, (5) I/O wait — 자발적 양보 시점만.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q22 (Preemptive에서 스케줄링 발생 시점):</strong> (1) spawn, (3) yield, (4) exit, (5) I/O wait, (6) I/O complete — preempt 가능한 모든 시점.</div>
+<h3>4. PCB (Process Control Block)</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>OS 내부에서 프로세스라는 걸 구현하기 위해서 PCB(Process Control Block)이라고 해요. 데이터 스트럭처에요. 또는 Process Descriptor라고도 하는데 이 프로세스를 관리하기 위한 구조체를 각 프로세스별로 만들어서 관리를 해요. 각 프로세스에 대한 모든 정보가 사실은 이 데이터 스트럭처에 담겨있는 거죠.</div>
+<p>PCB가 담는 정보:</p>
+<ul class="flow"><li>CPU registers</li><li>PID, PPID, process group, priority, state, signals</li><li>CPU scheduling info</li><li>Memory management info</li><li>Accounting info</li><li>File management info</li><li>I/O status info</li><li>Credentials (사용자 권한)</li></ul>
+<table><tr><th>OS</th><th>PCB struct</th><th>크기</th></tr><tr><td>Linux</td><td><code>struct task_struct</code></td><td>~6 KB (Linux 4.15)</td></tr><tr><td>xv6</td><td><code>struct proc</code> in proc.h</td><td>몇 십 byte (필드 몇 개)</td></tr></table>
+<h3>5. Context Switch ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>프로세스를 A에서 B로 바꾸는 거 — 이걸 우리가 context switch라고 해요. 문맥을 전환한다고 할 수 있죠.</div>
+<p>Context switch는 administrative overhead. CPU를 연산에 쓰면 좋은데, time-sharing을 위해서 context switch가 들어가는 건 부가적인 비용.</p>
+<p>Overhead가 발생하는 부분:</p>
+<ul><li>Register 저장/복원</li><li>Memory map 저장/복원</li><li>CPU cache flush/reload</li><li>각종 테이블 업데이트</li></ul>
+<div class="lecture"><span class="speaker">정진규 교수님</span>초당 한 100번에서 1000번 정도는 사용하고 있어요. 되게 빨리 빨리 바뀌게 됩니다.</div>
+<h4>xv6의 Context Switch — Trapframe vs Context</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Process A의 user context는 — 1번에서 저장하고 4번에서 복원. user space context. 2번에서 저장하고 3번에서 복원하는 게 — process A의 kernel context.</div>
+<div class="diagram">  Process A (user)
+       │ syscall/interrupt
+       ▼
+  ① user context → kernel stack에 저장 (= struct trapframe)
+       │
+       ▼
+  Kernel handler 실행 → sched() 호출
+       │
+       ▼
+  ② kernel context → PCB에 저장 (= struct context)
+       │ swtch()
+       ▼
+  ③ Process B의 kernel context → PCB에서 복원 (= struct context)
+       │
+       ▼
+  Process B kernel handler 마무리
+       │ iret
+       ▼
+  ④ Process B의 user context → kernel stack에서 복원 (= struct trapframe)
+       │
+       ▼
+  Process B (user) 재개</div>
+<div class="callout"><span class="label">xv6의 trapframe vs context 정확히 외우기</span><strong>struct trapframe</strong>: user→kernel 진입 시 저장되는 user CPU 상태. <strong>struct context</strong>: kernel 내부에서 process 전환 시 저장되는 kernel CPU 상태. 둘 다 결과적으로는 kernel stack 위에 위치.</div>
+<h4>Q3 핵심: swtch()는 callee-saved register만 저장 ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>swtch라는 스위치 함수의 내부는 register를 stack에서 push하고 다시 register를 stack에서 pop하는 — old process의 context를 stack에 push하고 그 다음에 new process의 context를 pop하는 일을 해요. 14줄 정도로 컨텍스트 스위치를 다 해요. 신기하지 않아요? 이상한 건 없어요. x86에 register가 되게 많은데 여기서 callee-saved 5개만 저장해도 됩니다. 5개 다 4개죠.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q3 답: Yes.</strong> swtch는 일반 C 함수로 호출되므로 caller-saved register는 호출자가 호출 전에 이미 저장. swtch 내에서는 callee-saved register(ebp, ebx, esi, edi)만 저장하면 됨.</div>
+<h4>xv6의 두 단계 swtch — 왜 scheduler 거치나</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>XV6는 그렇게 안 했어. 중간에 하나를 걸쳐가게 만들어져 있어요. 두 번을 걸쳐서 투쿠션으로 공백전환을 하게 해서 컨디션 전환을 합니다. 그걸 스케줄러라고 하는 녀석이에요.</div>
+<div class="diagram">  Process A (kernel)
+       │ swtch (1번째)
+       ▼
+  Scheduler context (무한루프, 다음 process 선택)
+       │ swtch (2번째)
+       ▼
+  Process B (kernel)
+
+  → 한번에 A→B로 못 가는 게 아니라, xv6는 의도적으로 스케줄러를 거쳐감.
+  → 다음 어떤 프로세스가 selected될지를 scheduler에서 결정.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q4 핵심:</strong> ‘scheduler() 호출자가 매번 처음부터 재실행한다’? <em>No</em>. swtch()로 scheduler context로 돌아오면 swtch() 호출 직후로 이어 실행됨 (loop 안). 처음부터가 아님. 정답: <strong>No</strong>.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q6 핵심:</strong> ‘scheduler() 호출자(mpmain)가 ptable.lock을 갖고 있어야 한다’? <em>No</em>. 호출자는 lock 없음. scheduler() 내부에서 acquire(&ptable.lock)을 호출. 정답: <strong>No</strong>.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q1 핵심:</strong> trap.c에서 timer IRQ 시 yield() 호출 → time-sharing 구현. 정답: <strong>Yes</strong>.</div>
+<h3>6. Process API — fork, exec, wait, exit</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이 줄을 마법같이 이 화살표 침 줄을 실행하는 순간 프로세스가 두 개가 딱 되고 — 프로세스 하나는 fork의 return값이 0이 아니고, child 프로세스는 fork의 return값이 0입니다.</div>
+<h4>fork() — 쌍둥이 만들기</h4>
+<p>fork는 인자 없음. 호출하면:</p>
+<ul class="flow"><li>새 프로세스(child) 생성 — <strong>완전히 동일한 쌍둥이</strong></li><li>자식은 부모와 같은 메모리 내용 (그 시점의 값까지!)</li><li>다만 독립된 프로세스라 메모리는 별개</li><li>실행 시작점은 fork() return 직후</li><li>부모: child PID 반환, 자식: 0 반환 (실패: -1)</li></ul>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. Child가 만들어졌을 때 어떤 코드부터 실행하나? main()부터?</div><div class="a"><strong>A.</strong> 아니요. fork() return 시점부터 실행. 부모와 자식 둘 다 fork() return 직후의 코드를 실행. 그래서 if/else로 분기.</div></div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. 부모가 글로벌 변수를 1로 바꾸고, 자식은 3으로 바꿨다. 마지막에 각자 a 값은?</div><div class="a"><strong>A.</strong> 부모: 1, 자식: 3. fork()는 메모리도 복제해서 두 프로세스가 완전히 독립. <em>새로운 프로세스</em>라고.</div></div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. 부모와 자식 출력 중 어느 게 먼저 출력되나?</div><div class="a"><strong>A.</strong> <strong>모릅니다.</strong> 동시에 실행돼요. 둘 중 누가 운좋게 CPU에 먼저 스케줄되냐가 결정. 비결정적.</div></div>
+<h4>exec() — 탈바꿈</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>exec system call은 argument로 프로그램 실행 파일을 받아요. 얘는 — 이 system call을 호출한 프로세스를 완전히 탈바꿈시켜요. 무엇으로? 인자로 받은 프로그램으로. 탈바꿈시키고 그것의 main 함수부터 실행하는 게 exec입니다.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>핵심: <strong>exec()는 새 프로세스 안 만듦.</strong> 현재 프로세스의 메모리/리소스를 wipe하고 새 프로그램을 로드. 성공 시 return하지 않음 (메모리가 새 프로그램으로 바뀌었으니까).</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>exec()가 양수를 return했어. 그게 무슨 뜻일까요? 답: error가 났을 때만 return. 정상 동작이면 새 프로그램이 main부터 실행되니까 return 안 함.</div>
+<h4>왜 fork + exec 두 단계로 나뉘어 있나?</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Windows는 CreateProcess로 한 번에 하지만, Unix는 옛날부터 두 단계로. 왜 따라가죠? 이게 필요할 때가 있어요. 부모랑 동일한 일을 해야 돼요. 예를 들면 웹서버. 각 요청마다 담당할 프로세스를 만들 수 있는 거예요. 그러면 하는 일은 동일해요. 요청을 받아서 처리합니다.</div>
+<p>Web Server의 패턴 — fork만 하고 exec 안 함:</p>
+<ul><li>Master process가 listen</li><li>요청 오면 fork로 worker 생성 → worker가 요청 처리 (exec 없음, 같은 코드 실행)</li><li>memory state 그대로 상속받으니 효율적</li></ul>
+<p>Shell 패턴 — fork + exec:</p>
+<ul><li>Shell이 명령 입력받음 (예: <code>cc file.c</code>)</li><li>fork로 child 생성</li><li>child가 exec("cc")로 탈바꿈 → cc 프로그램이 main부터 실행</li><li>parent shell은 wait()로 기다림</li></ul>
+<h4>wait() — 자식의 잔재 수거</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Wait의 핵심 컨셉은 child가 종료될 때까지 parent가 block된다. 마치 read도 컨셉이 그렇잖아. 데이터가 준비될 때까지 디스크 출력이 끝날 때까지 process가 block된다고 했잖아. 마찬가지로 wait 함수도 parent는 child가 exit할 때까지 block되어 있는 거야.</div>
+<p>wait()의 두 가지 역할:</p>
+<ul><li>(1) Child 종료 기다림</li><li>(2) <strong>Child의 잔재 수거 (reap)</strong></li></ul>
+<h4>Exit Status</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>여러분들 main 함수에서 마지막에 return할 때 0을 return하세요? 아니면 1을 return하세요? Return 0하는 게 0이 status예요. 내가 정상 종료했다라는 뜻이에요. 이 status 값이 0이 아닌 다른 값이면 정상이 아닌 상태로 종료합니다라는 의미. 그 값이 누구한테 전달될 것 같아요? OS도 OS지만 최종적으로는 — 부모 프로세스. wait()의 status 인자로 전달.</div>
+<pre><code>parent: pid_t pid = wait(&status);  // status에 child의 exit 값이 들어옴
+child:  exit(0);                     // 정상 종료
+child:  exit(1);                     // 비정상 종료</code></pre>
+<h4>Zombie Process ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>ZOMBIE 프로세스라는 것을 들어봤어요? 프로세스가 terminate하면 마지막에 remove라는 것을 수행해야 돼요. 사실은 wait라는 system call이 remove라는 동작을 하는데요.</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Wait가 호출되지 않으면 child가 종료했지만 아직 child의 잔재가 정리가 안 돼요. 그런 애를 ZOMBIE 프로세스라고 해요. 종료했지만 parent가 수거해가지 않습니다. Windows는 ZOMBIE라는 거 없어요. Unix 계열의 분지하는 — 죽었지만 하늘나라를 아직 못간.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q20 핵심:</strong> Process A의 자식 B가 ZOMBIE가 될 수 <em>없는</em> 시나리오? 답: <strong>(2) A가 B 종료 전에 먼저 종료 — init이 reparent 후 reap</strong>, <strong>(4) A가 wait() 중일 때 B 종료 — 즉시 reap</strong>. 두 경우 모두 ZOMBIE 안 됨.</div>
+<h3>7. IPC (Inter-Process Communication)</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>프로세스라는 컨셉을 보면 — 프로세스 사이에서 어떻게 보면 노트콤 경계를 넘어서도 못하게 한다. 그게 꼭 올바른 상황인가? 만약에 프로세스끼리 서로 대화하려면 어떻게 해요? 메시지를 주고받아야 하는 의미. 그런 걸 제공해주는 기능을 이거라고 불러요. Inter-Process Communication.</div>
+<table>
+<tr><th>방식</th><th>예시</th><th>특징</th></tr>
+<tr><td>Message Passing</td><td>pipe, socket, FIFO, named pipe</td><td>OS의 message queue를 통해 데이터 전달. 송수신마다 syscall 필요</td></tr>
+<tr><td>Shared Memory</td><td>shm, mmap</td><td>메모리 영역을 공유. 처음 만들 때만 OS 개입, 이후 직접 접근</td></tr>
+</table>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. Shared memory에서 A와 B가 동시에 같은 변수를 쓰면 데이터 깨지지 않나?</div><div class="a"><strong>A.</strong> 맞아요. 그게 챕터 2 (Concurrency)에서 자세히 다루는 거예요. Lock 같은 걸로 동기화 필요.</div></div>
+<h3>8. Policy vs Mechanism — OS 디자인의 핵심 원칙 ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>OS의 디자인 철학이에요. Policy라는 게 있고 Mechanism이라는 게 있어요. Policy라는 건 뭐냐면 뭐를 할 거냐. Mechanism은 그걸 어떻게 실현할 거냐.</div>
+<table>
+<tr><th></th><th>Policy</th><th>Mechanism</th></tr>
+<tr><td>의미</td><td>무엇을 할 것인가?</td><td>어떻게 할 것인가?</td></tr>
+<tr><td>예시</td><td>다음에 어떤 프로세스 실행?<br>몇 ms마다 context switch?</td><td>Context switch 함수 (swtch)<br>Time slice 측정 (timer)</td></tr>
+<tr><td>변경</td><td>워크로드/시스템 종류에 따라 자주 바뀜</td><td>비교적 고정</td></tr>
+</table>
+<div class="lecture"><span class="speaker">정진규 교수님</span>OS Design 원칙은 Policy를 Mechanism에서 separate. 왜냐하면 — 만약에 Context switch가 반드시 1초마다 발생하는 하드코딩된 시스템이면 유연성이 없겠죠. Real-time 필요한 미션 크리티컬 시스템에 사용이 안 될 수 있어요. 같은 OS의 정책을 바꿔보기 시스템에 따라 달라야 한다는 얘기에요.</div>
+<div class="callout"><span class="label">이 원칙이 다음 챕터(Scheduling)의 모든 것</span>Mechanism은 이미 만들어졌고(swtch 함수 등), 다음 챕터에서 배우는 건 ‘<em>언제 swtch를 호출할 것인가</em>’ 즉 Policy(스케줄링 알고리즘).</div>
+</section>
+<section id="interactive"><h2><span class="icon">🎮</span>프로세스 상태 시뮬레이터</h2>
+<div class="interactive-box"><h3>각 전이 이벤트를 클릭해 상태 변화를 확인하세요</h3>
+<div id="proc-state-output"></div>
+</div></section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>xv6 용어로 5가지 프로세스 상태를 나열하시오.</summary><div>EMBRYO/UNUSED, RUNNABLE, RUNNING, SLEEPING, ZOMBIE. (일반 용어: Created, Ready, Running, Blocked, Exit)</div></details></div>
+<div class="self-check"><details><summary>Cooperative와 True multitasking의 차이는?</summary><div>Cooperative: yield()로 자발적 양보. 무한루프면 OS 무력. True: Timer IRQ로 강제 전환. 현대 OS는 모두 True.</div></details></div>
+<div class="self-check"><details><summary>xv6의 swtch()는 왜 callee-saved register만 저장하나? (Q3)</summary><div>swtch는 일반 C 함수로 호출됨. C calling convention에 따라 caller-saved(eax, ecx, edx)는 호출자가 호출 전에 저장. swtch는 callee-saved(ebp, ebx, esi, edi)만 저장.</div></details></div>
+<div class="self-check"><details><summary>자식이 ZOMBIE가 되지 않는 2가지 시나리오는? (Q20)</summary><div>(1) 부모가 먼저 종료 → init이 reparent 후 reap. (2) 부모가 wait() 중일 때 자식 종료 → 즉시 reap. 부모가 무한루프거나 wait() 안 하면 ZOMBIE.</div></details></div>
+<div class="self-check"><details><summary>Non-preemptive에서 스케줄링 발생 시점 3가지는? (Q21)</summary><div>프로세스가 자발적 양보하는 시점만: (3) yield/preempt, (4) exit, (5) I/O wait.</div></details></div>
+<div class="self-check"><details><summary>Preemptive에서 스케줄링 시점은? (Q22)</summary><div>위 + (1) spawn (새 작업 도착), (6) I/O complete (block 해제 후 우선순위 높으면 preempt 가능). 즉 (1),(3),(4),(5),(6).</div></details></div>
+<div class="self-check"><details><summary>fork()는 인자가 없는데 child가 어떤 프로그램을 실행하나?</summary><div>부모와 동일한 프로그램 (쌍둥이). 부모 메모리/state 그대로 복제. 시작점은 fork() return 직후.</div></details></div>
+<div class="self-check"><details><summary>CreateProcess() = fork() + exec(). 왜 Unix는 두 단계?</summary><div>Orthogonality. fork와 exec를 분리하면 자식이 exec하기 전에 환경 조정 가능 (fd 재배치, signal handler 등). Shell의 redirect/pipe 구현에 필수. 또 fork만 쓰는 경우(웹서버 worker)도 있음.</div></details></div>
+<div class="self-check"><details><summary>Policy와 Mechanism의 차이는?</summary><div>Mechanism = ‘어떻게’ — context switch 함수, timer 측정 등. Policy = ‘무엇을’ — 다음 어떤 프로세스 실행할지, time slice 길이 등. 분리하면 시스템마다 정책 다르게 적용 가능.</div></details></div>
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q1:</strong> trap.c의 timer IRQ → yield() 호출 → time-sharing 구현. 정답: Yes.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q3:</strong> swtch.S는 callee-saved만 저장. 정답: Yes.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q4:</strong> scheduler()가 매번 처음부터 재실행 X. swtch에서 돌아오면 호출 직후로 이어 실행. 정답: No.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q5:</strong> fork 시 trapframe IP=trapret, context IP=forkret. 정답: Yes.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q6:</strong> scheduler() 호출자(mpmain)는 ptable.lock 안 가짐. lock은 scheduler() 안에서 acquire. 정답: No.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q7:</strong> DMA는 CPU 개입 없이 데이터 이동. 정답: No.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q15-17:</strong> 빈 칸 = RUNNABLE / RUNNING / SLEEPING (xv6 용어로 +3 보너스).</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q18:</strong> (3)-sleep이 잘못된 매칭.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q19:</strong> (2)-main(), (6)-brk()가 잘못된 매칭.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q20:</strong> 부모가 먼저 죽거나 wait() 중이면 ZOMBIE 안 됨.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q21:</strong> Non-preemptive = (3),(4),(5).</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q22:</strong> Preemptive = (1),(3),(4),(5),(6).</div>
+</section>
+
+<nav class="prev-next"><a href="chapter_3.html"><span class="nav-label">← 이전</span>⚡ Ch3: 인터럽트·시스템콜·업콜</a><a href="chapter_5.html" class="right"><span class="nav-label">다음 →</span>📊 Ch5: CPU 스케줄링</a></nav>
+</div>
+
+<script>
+const states=['CREATED','READY','RUNNING','BLOCKED','EXIT'];
+const transitions=[
+  {from:'CREATED',to:'READY',label:'(1) admit/spawn'},
+  {from:'READY',to:'RUNNING',label:'(2) scheduled'},
+  {from:'RUNNING',to:'READY',label:'(3) yield/preempt'},
+  {from:'RUNNING',to:'EXIT',label:'(4) exit()'},
+  {from:'RUNNING',to:'BLOCKED',label:'(5) I/O wait'},
+  {from:'BLOCKED',to:'READY',label:'(6) I/O complete'},
+];
+let current='CREATED';
+function nextStates(s){return transitions.filter(t=>t.from===s);}
+function moveTo(s){current=s;render_proc();}
+function render_proc(){
+  const el=document.getElementById('proc-state-output');if(!el)return;
+  const stateEl=states.map(s=>`<div class="state-node ${s===current?'active':''}">${s}</div>`).join('');
+  const next=nextStates(current);
+  const xv6={CREATED:'EMBRYO',READY:'RUNNABLE',RUNNING:'RUNNING',BLOCKED:'SLEEPING',EXIT:'ZOMBIE'};
+  const buttons=next.map(t=>`<button onclick="moveTo('${t.to}')">${t.label} → ${t.to}</button>`).join('');
+  el.innerHTML=`
+    <div class="state-flow">${stateEl}</div>
+    <div style="margin-top:12px"><strong>현재 상태:</strong> <span style="color:var(--accent-2)">${current}</span> <span style="color:var(--muted);font-size:13px">(xv6 용어: ${xv6[current]})</span></div>
+    <div class="controls" style="margin-top:10px">${buttons||'<em style="color:var(--muted)">terminal 상태입니다</em>'}</div>
+    <div style="margin-top:10px"><button onclick="moveTo('CREATED')">⟳ 처음부터</button></div>
+  `;
+}
+window.addEventListener('DOMContentLoaded',render_proc);
+</script>
+</body></html>

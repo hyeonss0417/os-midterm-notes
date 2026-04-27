@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch7: 주소 변환 (정적/동적·Base+Bound·Segmentation) | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>🗺️ 주소 변환 (정적/동적·Base+Bound·Segmentation) <span class="num">Chapter 7</span></h1>
+  <div class="subtitle">Address Translation</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>주소 변환의 진화:</strong> Static Relocation (SW) → Dynamic Relocation (HW=MMU). 현재는 모두 Dynamic.</li>
+<li><strong>Static Relocation:</strong> OS가 프로그램 load 전 주소를 다시 씀. <em>HW 불필요지만 보호 안 됨, 이동 불가</em>.</li>
+<li><strong>Dynamic Relocation:</strong> MMU가 매 메모리 참조 시 주소 변환. 보호 가능, 이동 가능. 구현 4가지: Base / Base+Bound / Segmentation / Paging.</li>
+<li><strong>Fragmentation 2종 ★:</strong> <em>Internal</em> = 할당 영역 내부 미사용 (요청자에게 보임), <em>External</em> = 할당 외부의 작은 free hole들 (할당자에게 보임).</li>
+<li><strong>Fixed Partition:</strong> Base register 1개. 빠른 context switch. 단점: <em>Internal frag</em> + 한 사이즈가 모두에게 안 맞음.</li>
+<li><strong>Base+Bound:</strong> Variable-sized partition. Base+Bound 2개 register. 단점: 연속 할당 필요 → <em>External frag</em> + 부분 sharing 불가.</li>
+<li><strong>Segmentation:</strong> Code/Data/Heap/Stack 각 segment마다 base+bound. Sparse 주소공간 지원. Segment 단위 protection/sharing 가능. 단점: 여전히 <em>External frag</em> + segment table overhead + 큰 segment 내부 사용 시 internal frag.</li>
+<li><strong>Compaction:</strong> External frag 줄이려고 segment 재배치. 비용 큼 (프로세스 정지 + 데이터 복사).</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용</h2>
+<h3>1. 도입 — 주소 변환은 얼마나 자주?</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>우리가 프로그램을 실행할 때 주소라는 게 얼마나 자주 튀어나오냐. 명령어를 fetch하기 위해서 접근 — 명령어 별로 fetch하기 위해서 명령어를 접근하는 것 3번. 플러스 메모리 접근하는 명령어들이 2개 있으니까 5번.</div>
+<p>간단한 3-line 프로그램 예시:</p>
+<pre><code>128: movl 0x0(%ebx), %eax    ; load 0+ebx into eax
+132: addl $0x03, %eax        ; add 3 to eax register
+135: movl %eax, 0x0(%ebx)    ; store eax back to mem</code></pre>
+<p>3개 명령어 실행에 메모리 접근이 5번 (instruction fetch 3 + data load/store 2). <strong>주소 변환이 정말 자주 필요</strong>.</p>
+<h3>2. Static Relocation — 옛날 방식</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Static relocation이라고 해요. OS가 프로그램을 로딩하기 바로 전에 주소를 다 변경해줍니다. 명령어의 주소뿐만이 아니라 명령어 안의 주소도 다 변경해줬어야 해요.</div>
+<div class="diagram">  Before (binary file):              After (loaded at 0x5000):
+  0x0010: movl 0x0200, %eax        →   0x5010: movl 0x5200, %eax
+  0x0015: addl $1, %eax            →   0x5015: addl $1, %eax
+  0x0018: movl %eax, 0x0200        →   0x5018: movl %eax, 0x5200
+  0x0200: 0                        →   0x5200: 0
+
+  → OS가 프로그램 binary를 메모리 로드 전에 모든 주소를 rewrite</div>
+<p>Pros:</p>
+<ul><li>하드웨어 지원 불필요</li></ul>
+<p>Cons:</p>
+<ul><li>보호(protection) 안 됨 — 응용이 OS/타 응용 메모리 destroy 가능</li><li>로드 후 이동 불가 — external fragmentation으로 새 프로세스 할당 실패 가능</li></ul>
+<h3>3. Dynamic Relocation — 현대 방식</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Static relocation을 하는 것은 protection도 안 되는 문제가 있으니까 사람들이 — relocation은 여전히 필요해요. 하지만 그것을 하드웨어로 이용하기 시작한 거에요. 그것의 핵심 역할이 이 MMU라는 거에요. MMU가 매 memory reference 시점에 주소를 address translation을 수행하는 거에요.</div>
+<p>MMU 역할:</p>
+<ul><li>매 load/store 시 주소 변환</li><li>Invalid 주소 시 exception 발생 (page fault)</li><li>OS가 valid 주소공간 정보를 MMU에 전달</li></ul>
+<p>Dynamic Relocation의 4가지 구현:</p>
+<ol><li>Base (Fixed Partition)</li><li>Base + Bound (Variable Partition)</li><li>Segmentation</li><li>Paging (다음 챕터)</li></ol>
+<h3>4. Fragmentation — 2종 정의 ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이 인터넷 fragmentation은 또 다른 이유입니다. 우리가 만드는 어드레스 스페이스는 — 코드가 있고 데이터가 있을 수도 있고, 힙, 스택이 있어요. 힙과 스택은 서로 바라보는 방향으로 자라잖아요. 이 사이에 큰 공간이 있어요. Free space.</div>
+<table>
+<tr><th></th><th>Internal Fragmentation</th><th>External Fragmentation</th></tr>
+<tr><td>정의</td><td>할당된 영역 <em>내부</em>의 미사용 부분</td><td>할당 <em>외부</em>의 작은 free hole들</td></tr>
+<tr><td>보이는 주체</td><td>요청자(응용)에게 보임</td><td>할당자(OS)에게 보임</td></tr>
+<tr><td>발생 메커니즘</td><td>고정 단위로 할당 시 남는 부분</td><td>가변 크기 할당 후 hole 생성</td></tr>
+<tr><td>발생하는 시스템</td><td>Fixed partition, Paging의 마지막 page, Segmentation heap 내부</td><td>Base+Bound, Segmentation</td></tr>
+</table>
+<div class="diagram">  Internal Fragmentation:           External Fragmentation:
+   Partition A                       ┌───────────┐
+   ┌──────────────┐                  │Partition A│
+   │   Used      ←┼─ requested       ├───────────┤
+   │              │                  │Free (small)│  ← 새 큰 partition E를
+   │   Free      ←┼─ wasted          ├───────────┤    여기에 못 넣음
+   │   (internal) │                  │Partition B│
+   └──────────────┘                  ├───────────┤
+                                     │Free (small)│
+                                     ├───────────┤
+                                     │Partition C│
+                                     └───────────┘</div>
+<h3>5. Fixed Partition</h3>
+<p>Physical memory를 고정 크기 partition으로 나눔. 각 partition에 한 프로세스. <strong>Base register 하나</strong>만 있으면 됨.</p>
+<div class="diagram">   Base register: 0x2000   (현재 프로세스가 partition 1에 있음)
+
+   Virtual addr 0x0362 → +base → Physical addr 0x2362
+
+   Partition 0  ┌───────┐  0x1000
+   Partition 1  │   *   │  ← 현재 프로세스
+   Partition 2  ├───────┤  0x3000
+   Partition 3  ├───────┤  0x4000
+                └───────┘  0x5000</div>
+<p>Pros: 구현 쉬움, 빠른 context switch (base register 1개만 변경).</p>
+<p>Cons:</p>
+<ul><li><strong>Internal fragmentation</strong> — partition 내부 낭비</li><li>Partition 크기는 ‘one size fits all’ 어려움</li></ul>
+<h3>6. Base and Bound (Variable Partition)</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>필요한 만큼 할당하는데 왜 internal fragmentation이 있지? 라고 생각할 수 있는데 — 이 internal fragmentation은 또 다른 이유입니다.</div>
+<p>Variable-sized partition. <strong>Base + Bound 2개 register</strong>. IBM OS/MVT에서 사용.</p>
+<div class="diagram">   Base reg: 0x3200, Bound reg: 0x2200
+
+   Virtual addr (0x362)
+        │
+        ▼ < bound (0x2200)?
+       Yes → +base → Physical (0x3562)
+       No  → Protection Fault</div>
+<p>OS가 해야 할 3가지 작업:</p>
+<ol><li>프로세스 시작: free list에서 partition 위치 찾기</li><li>프로세스 종료: 메모리를 free list에 반환</li><li>Context switch: base+bound pair 저장/복원 (PCB에)</li></ol>
+<p>Pros:</p>
+<ul><li>구현 간단</li><li>Internal frag이 fixed보다 적음 (필요한 만큼만 할당)</li></ul>
+<p>Cons:</p>
+<ul><li>각 프로세스가 연속 할당 필요 → <strong>External fragmentation</strong></li><li>부분 sharing 불가 (전체를 share하면 protection 깨짐)</li></ul>
+<h4>Compaction</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이걸 해결하는 방식이 있어요. 어느 방향이든 위로 밀든 한쪽을 밀면 되겠지. 그 방식을 compaction이라고 해요.</div>
+<div class="diagram">   Not compacted:                    Compacted:
+   ┌──────────────┐                  ┌──────────────┐
+   │     OS       │                  │     OS       │
+   ├──────────────┤  8KB             ├──────────────┤
+   │   (free)     │                  │   Allocated  │
+   ├──────────────┤  16KB            ├──────────────┤
+   │   Allocated  │                  │   Allocated  │
+   ├──────────────┤  24KB            ├──────────────┤
+   │   (free)     │                  │   Allocated  │
+   ├──────────────┤  32KB            ├──────────────┤
+   │   Allocated  │                  │   (free, 큰) │
+   ├──────────────┤  40KB            └──────────────┘
+   │   (free)     │
+   └──────────────┘</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Compaction은 비용 큼: (1) 프로세스 정지, (2) 메모리 복사, (3) base/bound register 갱신. 현실에서는 잘 안 씀.</div>
+<h3>7. Segmentation ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Address space를 logical segment로 구분을 해요. 그리고 각 segment별로 base and bound를 적용합니다. 우리가 address space 안에 보면 코드, 데이터, 스텍, 힙이 있잖아요. 그리고 스텍과 힙 사이에 큰 모금이 있잖아요. 이것은 다 묶어서 하나의 큰 덩어리로 생각하지 않고 각각의 조각으로 base and bound를 조정합니다.</div>
+<p>핵심 아이디어: <strong>Address space = Logical segments의 집합</strong>. 각 segment마다 독립적인 base+bound.</p>
+<div class="diagram">   Virtual Address Space          Physical Memory
+                                 ┌─────────┐
+   ┌─ Code segment ─┐            │ Stack   │ 0x7000  ← Segment 3
+   ├────────────────┤            ├─────────┤ 0x7800
+   ├─ Data ─────────┤            │  (free) │
+   ├────────────────┤            ├─────────┤
+   ├─ Heap ↓ ───────┤            │ Code    │ 0x8000  ← Segment 0
+   │                │            ├─────────┤ 0x8800
+   │  (large hole)  │   →        │ Data    │         ← Segment 1
+   │                │            ├─────────┤ 0x9000
+   ├─ Stack ↑ ──────┤            │ Heap    │         ← Segment 2
+   └────────────────┘            └─────────┘
+
+   Segment Table (per process):
+   ┌───┬──────┬──────┬───────┬────────┬─────┐
+   │   │ Base │Bound │ Grows │ Prot.  │Valid│
+   ├───┼──────┼──────┼───────┼────────┼─────┤
+   │ 0 │0x8000│0x0800│ Down  │ RO-X   │  1  │ ← Code
+   │ 1 │0x8800│0x0400│ Down  │ RW     │  1  │ ← Data
+   │ 2 │0x9000│0x0800│ Down  │ RW     │  1  │ ← Heap
+   │ 3 │0x7000│0x0800│ Up    │ RW     │  1  │ ← Stack
+   └───┴──────┴──────┴───────┴────────┴─────┘</div>
+<h4>Segmentation 주소 형식</h4>
+<p><strong>Virtual address = ⟨segment #, offset⟩</strong>. Segment 번호로 segment table 검색 → base+bound 검사 → physical address 생성.</p>
+<h4>Addressing 방식 — Explicit vs Implicit</h4>
+<table>
+<tr><th>방식</th><th>Segment 결정 방법</th></tr>
+<tr><td>Explicit</td><td>Virtual address의 일부 비트가 segment #. 예: 위 2비트가 ‘00’이면 code, ‘11’이면 stack</td></tr>
+<tr><td>Implicit</td><td>참조 종류로 결정. PC-based addressing → code segment / SP-based → stack segment</td></tr>
+</table>
+<div class="lecture"><span class="speaker">정진규 교수님</span>X86은 implicit segment 방법을 써요. 또 재밌는 게 — X86이 segment를 처음에 도입을 했는데 요즘에 쓰는 X86에서 보는 OS들 중에 어느 누구도 segmentation에 의존을 쓰고 있지 않아요. 리눅스도, 여러분들 xv6도. 좀 혼란스러운 이야기인데 나중에 언젠가 여러분들이 그 의미를 정확하게 알게 되면 많이 배운 거죠.</div>
+<h4>Sharing 가능</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Segmentation을 쓰면 partial sharing이 되죠. 어떻게 가능할까요? 쉐어하고 싶은 segment를 segment 테이블에 하나 넣어주면 되요. 왜냐하면 각 segment는 독립적인 주소전환을 하는 거에요. 서로 다른 어드레스 스페이스이지만 메모리를 공유하고 있으면 — 각 프로세스별로 segment table이 있겠죠? 그렇게 쓰여있는 값 중에 똑같이 써도 돼요.</div>
+<p>대표적으로 <strong>code sharing</strong> — 같은 프로그램으로 만들어진 서로 다른 프로세스는 코드가 같으니 code segment의 base를 동일하게 → 한 physical memory를 공유.</p>
+<h4>Pros & Cons</h4>
+<p>Pros:</p>
+<ul><li>Sparse 주소공간 지원 (heap/stack 독립적 성장)</li><li>Segment별 protection (Code RO-X, Stack RW, Kernel-only 등)</li><li>Segment-level sharing (코드 공유, shared library)</li><li>Segment별 dynamic relocation</li></ul>
+<p>Cons:</p>
+<ul><li>각 segment 연속 할당 필요 → <strong>External fragmentation</strong></li><li>큰 sparse heap segment에서는 여전히 <strong>internal fragmentation</strong>도 발생</li><li>Segment table 메모리 overhead (segment 개수에 비례)</li></ul>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q8 핵심:</strong> ‘Segmentation은 base+bounds를 segment 단위로 적용. plain base+bounds 대비 internal fragmentation 제거에 효과적’? <em>Yes</em>. plain base+bound는 한 프로세스 전체를 한 partition에 → 사용 안 한 부분이 다 internal frag. Segmentation은 code/heap/stack을 따로 → internal frag 줄어듦.</div>
+<h3>8. Q&A from class</h3>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. Heap이 자라서 stack과 만나면 어떻게 되나요?</div><div class="a"><strong>A.</strong> Variable partition에선 진짜 충돌 가능. 컴퓨터 역사적으로 그런 문제들이 점점 생겨서 계속 해결해 나가요. 마지막에 paging이라는 방식까지 오고 나면 그때는 문제가 아니에요. 그래서 페이징까지 가는 흐름을 이해하는 게 핵심.</div></div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. Segment table은 어디 저장하나요? CPU의 register? 캐시? 메모리?</div><div class="a"><strong>A.</strong> Segment table은 작아요 (몇 십 byte). 그래서 register에 저장. 매 메모리 접근마다 빠르게 lookup 가능. (Page table은 너무 커서 메모리에 저장하고 register에는 시작 주소 = PTBR만 저장.)</div></div>
+</section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>Static과 Dynamic relocation의 핵심 차이는?</summary><div>Static: load 전 OS가 SW로 주소를 다시 씀. HW 불필요지만 보호/이동 불가. Dynamic: MMU가 매 메모리 참조 시 변환 (런타임). HW 필요지만 보호 가능, 이동 가능.</div></details></div>
+<div class="self-check"><details><summary>Internal vs External fragmentation 정의와 발생 메커니즘은?</summary><div>Internal: 할당된 영역 내부 미사용 (요청자에게 보임). 예: Fixed partition, Paging의 마지막 page. External: 할당 외부의 small free hole들 (할당자에게 보임). 예: Base+bound, Segmentation.</div></details></div>
+<div class="self-check"><details><summary>Fixed partition의 Pros/Cons는?</summary><div>Pros: 구현 쉽고 base register 1개면 됨, 빠른 context switch. Cons: Internal frag (파티션 내부 낭비), 한 사이즈가 모두에게 안 맞음.</div></details></div>
+<div class="self-check"><details><summary>Base+Bound의 Pros/Cons는?</summary><div>Pros: 가변 크기, 간단, fixed보다 internal frag 적음. Cons: 연속 할당 필요 → External frag, 부분 sharing 불가, compaction 비용 큼.</div></details></div>
+<div class="self-check"><details><summary>Segmentation에서 ‘grow direction’ field가 필요한 이유는?</summary><div>Stack은 ↓ 성장, heap/code/data는 ↑ 성장. Bound 검사 방식이 다름 — stack은 base에서 아래로 bound만큼 valid, heap은 위로 bound만큼 valid.</div></details></div>
+<div class="self-check"><details><summary>Compaction이 비용이 큰 이유는?</summary><div>프로세스 실행 정지 → 데이터를 새 위치로 복사 → segment register 값 업데이트. 큰 메모리 블록 복사는 시간 소모 + 그 시간 동안 시스템 정지.</div></details></div>
+<div class="self-check"><details><summary>Segment를 두 프로세스가 공유하려면 무엇이 필요한가?</summary><div>두 프로세스의 segment table이 같은 base/bounds를 가리킴 + protection bit이 동일해야 함. 보통 code segment 공유 (RO + Execute).</div></details></div>
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q8:</strong> Segmentation은 base+bound를 segment별로 적용 → plain base+bound 대비 internal frag 제거에 효과적. 정답: Yes.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Internal vs External 차이 정확히 외우기 + 각각 발생하는 시스템.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Fixed → internal / Base+Bound → external / Segmentation → both.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Compaction은 external 해결하지만 비용 큼.</div>
+</section>
+
+<nav class="prev-next"><a href="chapter_6.html"><span class="nav-label">← 이전</span>🧠 Ch6: 가상메모리 API</a><a href="chapter_8.html" class="right"><span class="nav-label">다음 →</span>📑 Ch8: 페이징</a></nav>
+</div>
+
+<script></script>
+</body></html>

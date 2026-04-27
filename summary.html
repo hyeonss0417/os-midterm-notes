@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>📋 OS 중간고사 핵심 정리 요약본 | Cheat Sheet</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--red:#ff8585;
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,'Pretendard','Apple SD Gothic Neo',sans-serif;background:var(--bg);color:var(--text);line-height:1.5;font-size:13.5px;letter-spacing:-0.01em}
+.wrap{max-width:1280px;margin:0 auto;padding:20px 24px 60px}
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:32px 24px;border-bottom:1px solid var(--border);text-align:center}
+header h1{font-size:28px;letter-spacing:-0.5px;margin-bottom:6px;font-weight:700}
+header .subtitle{color:var(--muted);font-size:13px}
+.toc-bar{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);padding:8px 24px;z-index:50;font-size:12px;overflow-x:auto;white-space:nowrap;text-align:center}
+.toc-bar a{color:var(--muted);text-decoration:none;padding:4px 10px;border-radius:5px;display:inline-block;margin:0 2px}
+.toc-bar a:hover{background:var(--panel);color:var(--accent)}
+.toc-bar a.home{color:var(--accent);font-weight:600}
+
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;break-inside:avoid}
+.card h2{font-size:16px;color:var(--accent);font-weight:700;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}
+.card h2 .num{background:var(--accent);color:#0a0d14;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:700}
+.card h3{font-size:13px;color:var(--accent-2);font-weight:700;margin:12px 0 6px;padding-left:8px;border-left:3px solid var(--accent-2)}
+.card ul{list-style:none;margin:6px 0;padding:0}
+.card li{padding:3px 0 3px 16px;position:relative;color:var(--text-2);font-size:13px}
+.card li::before{content:"›";position:absolute;left:0;color:var(--accent);font-weight:700}
+.card li strong{color:var(--text)}
+.card li em{color:var(--accent-2);font-style:normal;font-weight:600}
+.card li code{background:var(--code);color:var(--code-text);padding:1px 5px;border-radius:3px;font-size:12px;font-family:'JetBrains Mono','SF Mono',monospace}
+.card .formula{background:var(--code);padding:8px 12px;border-radius:6px;color:var(--code-text);font-family:'JetBrains Mono',monospace;font-size:12.5px;margin:6px 0;line-height:1.7;white-space:pre}
+.card table{width:100%;border-collapse:collapse;margin:8px 0;font-size:12.5px}
+.card th{background:var(--panel-2);color:var(--accent);font-weight:600;padding:5px 8px;text-align:left;border-bottom:1px solid var(--border)}
+.card td{padding:4px 8px;border-bottom:1px solid var(--border);color:var(--text-2)}
+.card tr:last-child td{border:none}
+
+.warn{background:rgba(255,133,133,0.08);border-left:3px solid var(--red);padding:6px 10px;margin:6px 0;border-radius:0 4px 4px 0;font-size:12.5px;color:var(--text-2)}
+.warn::before{content:"⚠ ";color:var(--red);font-weight:700}
+.tip{background:rgba(165,227,163,0.08);border-left:3px solid var(--green);padding:6px 10px;margin:6px 0;border-radius:0 4px 4px 0;font-size:12.5px;color:var(--text-2)}
+.tip::before{content:"💡 ";font-weight:700}
+.exam{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);padding:6px 10px;margin:6px 0;border-radius:0 4px 4px 0;font-size:12.5px;color:var(--text-2)}
+.exam::before{content:"🎯 ";font-weight:700}
+
+.quick-ref{background:linear-gradient(135deg,#1f2433,#0f131c);border:1px solid var(--accent);border-radius:10px;padding:18px;margin:14px 0}
+.quick-ref h2{color:var(--accent);font-size:18px;margin-bottom:12px;text-align:center}
+.quick-ref-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+@media(max-width:700px){.quick-ref-grid{grid-template-columns:repeat(2,1fr)}}
+.qr-item{background:var(--panel-2);padding:10px 12px;border-radius:6px;font-size:12px}
+.qr-item .key{color:var(--accent-2);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:3px}
+.qr-item .val{color:var(--text);font-family:'JetBrains Mono',monospace}
+
+@media print{
+  body{background:white;color:black;font-size:11px}
+  .toc-bar{display:none}
+  .card{border:1px solid #999;background:white;color:black}
+  .card h2{color:#003;border-color:#999}
+  .card h3{color:#600}
+  .card li{color:#222}
+  .card li strong{color:black}
+  .card .formula{background:#f4f4f4;color:black;border:1px solid #ccc}
+  header{background:white;color:black;border-bottom:2px solid #000}
+  .quick-ref{background:#eee;color:black}
+  .quick-ref h2{color:#003}
+  .qr-item{background:white;border:1px solid #999;color:black}
+  .qr-item .val{color:black}
+}
+</style>
+</head><body>
+
+<header>
+  <h1>📋 OS 중간고사 핵심 정리 요약본</h1>
+  <div class="subtitle">CSI3101 · 정진규 교수 · 시험 직전 1회독용 압축본</div>
+</header>
+
+<div class="toc-bar">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#qr">한눈에 보기</a>
+  <a href="#ch1">Ch1</a>
+  <a href="#ch2">Ch2</a>
+  <a href="#ch3">Ch3</a>
+  <a href="#ch4">Ch4</a>
+  <a href="#ch5">Ch5</a>
+  <a href="#ch6">Ch6</a>
+  <a href="#ch7">Ch7</a>
+  <a href="#ch8">Ch8</a>
+  <a href="#ch9">Ch9</a>
+  <a href="#exam-traps">⚠ 함정</a>
+  <a href="#formulas">📐 공식</a>
+  <a href="midterm.html">📝 기출문제</a>
+</div>
+
+<div class="wrap">
+
+<!-- Quick Reference: 한눈에 보기 -->
+<div class="quick-ref" id="qr">
+  <h2>⚡ 한눈에 보기 — 절대 잊지 말 것</h2>
+  <div class="quick-ref-grid">
+    <div class="qr-item"><div class="key">3 PCE</div><div class="val">Virtualization · Concurrency · Persistence</div></div>
+    <div class="qr-item"><div class="key">3 보호축</div><div class="val">Privileged Inst · Memory Protect · Timer IRQ</div></div>
+    <div class="qr-item"><div class="key">User→Kernel 3가지</div><div class="val">Interrupt · Exception · Syscall</div></div>
+    <div class="qr-item"><div class="key">xv6 5 states</div><div class="val">EMBRYO · RUNNABLE · RUNNING · SLEEPING · ZOMBIE</div></div>
+    <div class="qr-item"><div class="key">스케줄러 진화</div><div class="val">FCFS→SJF→STCF→RR→Priority→MLFQ</div></div>
+    <div class="qr-item"><div class="key">VM 3목표</div><div class="val">Protection · Transparency · Efficiency</div></div>
+    <div class="qr-item"><div class="key">VM 진화</div><div class="val">Fixed→Base+Bound→Segmentation→Paging</div></div>
+    <div class="qr-item"><div class="key">PT 진화</div><div class="val">Linear→Hybrid→Multi-level + TLB</div></div>
+  </div>
+</div>
+
+<div class="grid">
+
+<!-- Chapter 1 -->
+<div class="card" id="ch1">
+  <h2><span class="num">1</span>OS 개요</h2>
+  <h3>OS 3관점</h3>
+  <ul>
+    <li><strong>Application view</strong> — 실행환경 + HW 추상화 (CPU→Process, 메모리→VM, Disk→File)</li>
+    <li><strong>System view</strong> — 자원 매니저 (Sharing, Protection, Fairness, Efficiency)</li>
+    <li><strong>Implementation view</strong> — Highly-Concurrent + Event-Driven Software</li>
+  </ul>
+  <h3>3 Pieces (3PCE)</h3>
+  <ul>
+    <li><em>Virtualization</em> — Process, CPU Scheduling, Virtual Memory</li>
+    <li><em>Concurrency</em> — Thread, Synchronization</li>
+    <li><em>Persistence</em> — Storage, File System</li>
+  </ul>
+  <h3>OS 역사 (꼭 외우기)</h3>
+  <ul>
+    <li>1세대 (1945-55): 진공관 + plugboard. <strong>OS 없음</strong></li>
+    <li>2세대 (1955-65): 트랜지스터. <em>Batch system</em>. CPU underutilized 문제</li>
+    <li><strong>3세대 (1965-80): IC. Multi-programming + Time-sharing 등장</strong> — Job sched, Memory mgmt, CPU sched, Protection, Spooling</li>
+    <li>4세대 (1980-): VLSI, GUI, Mobile</li>
+  </ul>
+  <h3>Multics vs Unix</h3>
+  <table>
+    <tr><th>Multics</th><th>Unix</th></tr>
+    <tr><td>Top-down · 200+ man-years</td><td>Bottom-up · <strong>2 man-years</strong></td></tr>
+    <tr><td>너무 복잡 · 실패</td><td>Simple · 현대 OS의 뿌리</td></tr>
+  </table>
+  <div class="tip">macOS, iOS, Linux, Android = Unix 계열. Windows만 다른 계열.</div>
+</div>
+
+<!-- Chapter 2 -->
+<div class="card" id="ch2">
+  <h2><span class="num">2</span>커널 보호</h2>
+  <h3>왜 보호 필요? (2가지 위협)</h3>
+  <ul>
+    <li>응용이 무한루프 → CPU 영원히 못 뺏어옴</li>
+    <li>응용이 OS/타 응용 메모리 마음대로 접근</li>
+  </ul>
+  <h3>보호 설계 3축</h3>
+  <ul>
+    <li><strong>Privileged Instruction</strong> — Kernel mode에서만 실행</li>
+    <li><strong>Memory Protection</strong> — MMU가 매 load/store 검사</li>
+    <li><strong>Timer Interrupt</strong> — OS가 강제 회수</li>
+  </ul>
+  <h3>Dual Mode</h3>
+  <table>
+    <tr><th>Kernel mode</th><th>User mode</th></tr>
+    <tr><td>모든 권한</td><td>제한된 권한</td></tr>
+    <tr><td>OS</td><td>응용</td></tr>
+  </table>
+  <ul>
+    <li>x86: mode bit이 <code>EFLAGS</code> register</li>
+    <li>실제론 4-ring (Ring 0~3) — OS는 Ring 0(kernel)과 Ring 3(user)만 사용</li>
+  </ul>
+  <h3>Privileged 명령 (Q9 핵심)</h3>
+  <ul>
+    <li>✅ Privileged: PTBR 변경, Segment table, IN/OUT(I/O), TLB 변경, mode bit 변경, CLI/STI(interrupt mask)</li>
+    <li>❌ <strong>Non-privileged: <code>INT</code></strong> (사용자가 syscall 호출하는 정상 메커니즘)</li>
+  </ul>
+  <div class="warn">CLI/STI도 privileged. user가 timer interrupt 끄면 OS 못 들어옴.</div>
+  <h3>응용이 privileged 명령 필요 시</h3>
+  <ul>
+    <li><strong>System Call</strong>로 커널에 요청 (trap)</li>
+    <li>Win32 API / POSIX API / Java API</li>
+  </ul>
+</div>
+
+<!-- Chapter 3 -->
+<div class="card" id="ch3">
+  <h2><span class="num">3</span>인터럽트·시스템콜·업콜</h2>
+  <h3>User → Kernel 3가지</h3>
+  <table>
+    <tr><th>방식</th><th>발생</th><th>예시</th></tr>
+    <tr><td><strong>Interrupt</strong></td><td>외부 HW (비동기)</td><td>Timer, Disk, Keyboard</td></tr>
+    <tr><td><strong>Exception</strong></td><td>CPU 명령 실행 중 예외</td><td>Divide-by-zero, SegFault, Page Fault</td></tr>
+    <tr><td><strong>System Call</strong></td><td>응용이 의도적 trap</td><td>read(), write(), fork()</td></tr>
+  </table>
+  <div class="tip">System call은 exception 메커니즘 위에 구현. Trap 명령으로 의도적 exception.</div>
+  <h3>Trap 명령</h3>
+  <ul>
+    <li>x86: <code>INT</code> / x86_64: <code>SYSCALL</code> / RISC-V: <code>ECALL</code></li>
+  </ul>
+  <h3>Kernel → User 4가지</h3>
+  <ul>
+    <li>새 process/thread 시작</li>
+    <li>Interrupt/Exception/Syscall에서 return (<code>iret</code>)</li>
+    <li>Context switch</li>
+    <li><strong>Upcall (UNIX signal)</strong></li>
+  </ul>
+  <h3>Interrupt 처리 흐름</h3>
+  <ul>
+    <li>User context → <em>interrupt stack</em>(per-core kernel stack)에 저장</li>
+    <li>ISR(Interrupt Service Routine) 실행 (interrupt off 상태)</li>
+    <li><code>iret</code>으로 user mode 복귀</li>
+  </ul>
+  <h3>Upcall (Signal) — 방향 주의 ★</h3>
+  <ul>
+    <li><strong>Kernel → User</strong> handler 알림</li>
+    <li>Signal handler ≈ Interrupt vector / Signal stack ≈ Interrupt stack / Signal masking ≈ Interrupt mask</li>
+    <li>예: Ctrl+C (SIGINT), SIGSEGV, SIGALRM</li>
+  </ul>
+  <div class="warn"><strong>Q11:</strong> Signal은 I/O→CPU가 아님 (그건 interrupt). Kernel→user 알림.<br><strong>Q14:</strong> Upcall은 user가 privileged 명령 실행하게 해주는 게 아님.</div>
+  <h3>xv6 코드</h3>
+  <ul>
+    <li><code>vectors.pl</code>, <code>trap.c</code> — Interrupt handler 등록</li>
+    <li><code>usys.S</code> — User stub (<code>SYSCALL</code> 매크로)</li>
+    <li><code>syscall.c</code> — Kernel handler (<code>sys_*()</code>, <code>syscalls[]</code>)</li>
+  </ul>
+  <div class="exam"><strong>Q2:</strong> usys.S 매크로는 user stub. Kernel handler가 아님 → <strong>No</strong></div>
+</div>
+
+<!-- Chapter 4 -->
+<div class="card" id="ch4">
+  <h2><span class="num">4</span>프로세스 (CPU 가상화)</h2>
+  <h3>Process State (xv6 용어!) ★</h3>
+  <div class="formula">EMBRYO → RUNNABLE → RUNNING → (SLEEPING) → ZOMBIE
+                            ↘ ↗
+                          (yield/preempt/timer)</div>
+  <ul>
+    <li>전이 이벤트: (1)spawn (2)scheduled (3)yield/preempt (4)exit (5)I/O wait (6)I/O complete</li>
+    <li>RUNNING ↔ READY: yield/preempt → READY, scheduled → RUNNING</li>
+    <li>RUNNING → BLOCKED: I/O wait, sleep()</li>
+    <li>BLOCKED → READY: I/O complete</li>
+    <li>RUNNING → EXIT: exit() (READY/BLOCKED에서 exit 안 됨)</li>
+  </ul>
+  <h3>Multitasking 2종</h3>
+  <ul>
+    <li><strong>Cooperative</strong> — yield()로 자발적 양보 (현대 OS 안 씀)</li>
+    <li><strong>True (preemptive)</strong> — Timer IRQ로 강제 전환</li>
+  </ul>
+  <h3>Context Switch (xv6)</h3>
+  <table>
+    <tr><th></th><th>저장 시점</th><th>저장 위치</th></tr>
+    <tr><td><strong>trapframe</strong></td><td>user→kernel 진입</td><td>kernel stack</td></tr>
+    <tr><td><strong>context</strong></td><td>process 전환</td><td>PCB</td></tr>
+  </table>
+  <ul>
+    <li>swtch.S는 <em>callee-saved register만</em> 저장 (caller-saved는 호출자가 미리 저장)</li>
+    <li>xv6 흐름: sched() → swtch() → scheduler context → swtch() → 다음 process (한번 더 거쳐감)</li>
+  </ul>
+  <h3>fork / exec / wait</h3>
+  <ul>
+    <li><code>fork()</code>: 인자 없음. 부모 그대로 복제(쌍둥이). 부모: child PID, 자식: 0</li>
+    <li><code>exec(prog)</code>: 새 process 안 만듦. 현재 process를 새 프로그램으로 탈바꿈. 성공 시 return 안 함</li>
+    <li><code>wait()</code>: 자식 종료 대기 + <em>잔재 reap</em></li>
+    <li>Windows: <code>CreateProcess() = fork() + exec()</code></li>
+  </ul>
+  <h3>Zombie 안 되는 시나리오 (Q20)</h3>
+  <ul>
+    <li>부모가 자식보다 먼저 종료 (init이 reparent → reap)</li>
+    <li>부모가 wait() 호출 중 (즉시 reap)</li>
+  </ul>
+  <h3>Policy vs Mechanism (꼭!)</h3>
+  <ul>
+    <li><strong>Mechanism</strong> = 어떻게 (swtch 함수, timer)</li>
+    <li><strong>Policy</strong> = 무엇을 (어떤 process 실행, time slice)</li>
+    <li>분리하면 시스템마다 정책 변경 가능</li>
+  </ul>
+</div>
+
+<!-- Chapter 5 -->
+<div class="card" id="ch5">
+  <h2><span class="num">5</span>CPU 스케줄링</h2>
+  <h3>Metric</h3>
+  <div class="formula">Turnaround = T_completion − T_arrival
+Response   = T_firstrun  − T_arrival</div>
+  <h3>알고리즘 비교</h3>
+  <table>
+    <tr><th>알고리즘</th><th>특징</th><th>단점</th></tr>
+    <tr><td>FCFS</td><td>도착순. Non-preempt</td><td><em>Convoy effect</em></td></tr>
+    <tr><td>SJF</td><td>짧은 것 먼저. <strong>Turnaround optimal</strong> (가정 만족 시)</td><td>도착다르면 X. <em>Starvation</em></td></tr>
+    <tr><td>STCF</td><td>Preemptive SJF</td><td>실행시간 사전지식 필요</td></tr>
+    <tr><td>RR</td><td>Time slice. <strong>Response 우수</strong></td><td>Turnaround 손해</td></tr>
+    <tr><td>Priority</td><td>정적 우선순위. nice()</td><td><em>Starvation</em></td></tr>
+    <tr><td><strong>MLFQ</strong></td><td>학습 + boost</td><td>복잡</td></tr>
+  </table>
+  <h3>MLFQ 5 Rules ★</h3>
+  <ul>
+    <li><strong>R1</strong>: Priority(A) > Priority(B) → A 실행</li>
+    <li><strong>R2</strong>: Priority(A) = Priority(B) → A,B는 RR</li>
+    <li><strong>R3</strong>: 새 작업은 최상위 큐로</li>
+    <li><strong>R4</strong>: <em>한 큐에서 time allotment 다 쓰면 우선순위 ↓ (CPU 양보 횟수 무관)</em></li>
+    <li><strong>R5</strong>: 주기 S마다 모두 최상위로 boost (starvation 방지)</li>
+  </ul>
+  <div class="warn">R5(Boost) 없으면 → time slice 끝나기 직전 yield로 우선순위 유지하며 CPU 100% 차지 가능</div>
+  <h3>Time Slice Trade-off</h3>
+  <ul>
+    <li>너무 짧음 → context switch overhead↑</li>
+    <li>너무 김 → response time↑</li>
+    <li>적정: <strong>10~100ms</strong></li>
+  </ul>
+  <h3>Proportional Share</h3>
+  <ul>
+    <li><strong>Lottery</strong>: 확률적. ticket 수에 비례한 확률로 선택</li>
+    <li><strong>Stride</strong>: 결정론적. stride = const/tickets. pass값 작은 것 선택 후 stride 더함</li>
+  </ul>
+  <h3>Q21/Q22 ★ 외우기</h3>
+  <ul>
+    <li><strong>Non-preemptive 스케줄 시점</strong>: (3) yield, (4) exit, (5) I/O wait</li>
+    <li><strong>Preemptive 스케줄 시점</strong>: (1)+(3)+(4)+(5)+(6) — 위 + spawn + I/O complete</li>
+  </ul>
+</div>
+
+<!-- Chapter 6 -->
+<div class="card" id="ch6">
+  <h2><span class="num">6</span>가상메모리 API</h2>
+  <h3>VM 3대 목표</h3>
+  <ul>
+    <li><strong>Protection</strong> — 격리 + 협력 시 부분 sharing</li>
+    <li><strong>Transparency</strong> — 큰 연속 메모리 환상</li>
+    <li><strong>Efficiency</strong> — fragmentation↓ + HW 지원</li>
+  </ul>
+  <h3>주소공간 Layout</h3>
+  <div class="formula">0    ┌─────┐
+     │unused│
+     ├─────┤
+     │Code │ .text/.rodata
+     ├─────┤
+     │Data │ .data/.bss
+     ├─────┤
+     │Heap │ ↑ (brk pointer)
+     │     │
+     │ ... │ (큰 빈 공간)
+     │     │
+     │Stack│ ↓
+     ├─────┤
+N-1  │Kernel│
+     └─────┘</div>
+  <h3>Memory APIs (계층)</h3>
+  <ul>
+    <li>응용 → libc: <code>malloc/free/calloc/realloc</code></li>
+    <li>libc → kernel: <code>brk/sbrk</code> (heap 경계), <code>mmap</code> (매핑)</li>
+  </ul>
+  <h3>brk = "break"</h3>
+  <ul>
+    <li>Heap과 빈 공간의 경계</li>
+    <li>malloc()이 내부적으로 호출. <em>프로그래머 직접 호출 금지</em></li>
+  </ul>
+  <h3>mmap 4가지 (Q13!) ★</h3>
+  <table>
+    <tr><th></th><th>File</th><th>Anonymous</th></tr>
+    <tr><td><strong>Private</strong></td><td>CoW. file 미변경</td><td>Private alloc</td></tr>
+    <tr><td><strong>Shared</strong></td><td>file에 write back, 다른 프로세스에 보임</td><td>IPC용</td></tr>
+  </table>
+  <div class="warn"><strong>Q13:</strong> Private file mapping의 변경은 다른 프로세스에 안 보이고 file에도 안 써짐. <strong>No</strong></div>
+</div>
+
+<!-- Chapter 7 -->
+<div class="card" id="ch7">
+  <h2><span class="num">7</span>주소 변환 (Segmentation까지)</h2>
+  <h3>Static vs Dynamic Relocation</h3>
+  <table>
+    <tr><th></th><th>Static</th><th>Dynamic</th></tr>
+    <tr><td>주체</td><td>OS (SW)</td><td>MMU (HW)</td></tr>
+    <tr><td>시점</td><td>load 전</td><td>매 메모리 참조</td></tr>
+    <tr><td>보호</td><td>X</td><td>O</td></tr>
+  </table>
+  <h3>Fragmentation 2종 ★</h3>
+  <table>
+    <tr><th></th><th>Internal</th><th>External</th></tr>
+    <tr><td>위치</td><td>할당 영역 <em>내부</em></td><td>할당 <em>외부</em>의 hole</td></tr>
+    <tr><td>발생</td><td>Fixed, Paging 마지막 page, Seg heap 내부</td><td>Base+Bound, Segmentation</td></tr>
+  </table>
+  <h3>구현 비교</h3>
+  <table>
+    <tr><th>방식</th><th>HW</th><th>Frag</th></tr>
+    <tr><td>Fixed Partition</td><td>Base reg</td><td>Internal</td></tr>
+    <tr><td>Base + Bound</td><td>Base + Bound reg</td><td>External</td></tr>
+    <tr><td><strong>Segmentation</strong></td><td>Segment table</td><td>External + Internal(부분)</td></tr>
+    <tr><td>Paging</td><td>Page table</td><td>Internal만 (마지막 page)</td></tr>
+  </table>
+  <h3>Segmentation</h3>
+  <ul>
+    <li>Address space = Code/Data/Heap/Stack 각 segment</li>
+    <li>각 segment마다 base+bound + grow direction + protection</li>
+    <li>VA = ⟨segment #, offset⟩</li>
+    <li>Sharing 가능 (code segment 공유 등)</li>
+  </ul>
+  <div class="exam"><strong>Q8:</strong> Segmentation은 plain base+bound 대비 internal frag 제거에 효과적 → <strong>Yes</strong></div>
+  <h3>Compaction</h3>
+  <ul>
+    <li>External frag 줄이려고 segment 재배치</li>
+    <li>비용 큼: 프로세스 정지 + 데이터 복사</li>
+  </ul>
+</div>
+
+<!-- Chapter 8 -->
+<div class="card" id="ch8">
+  <h2><span class="num">8</span>Paging</h2>
+  <h3>Paging 핵심</h3>
+  <ul>
+    <li>VA Space와 Physical Memory를 동일 크기 page/frame으로 분할 (보통 4KB)</li>
+    <li>Page table이 VPN → PFN 매핑</li>
+    <li><strong>External fragmentation 없음</strong> (모든 page 같은 크기)</li>
+  </ul>
+  <h3>주소 변환</h3>
+  <div class="formula">VA = [ VPN | Offset ]
+            ↓ index
+       Page Table
+            ↓
+PA = [ PFN | Offset ]
+
+Offset bit 수 = log₂(page size)</div>
+  <h3>크기 계산 (32-bit + 4KB + 4B PTE)</h3>
+  <ul>
+    <li>Offset = log₂(4KB) = <strong>12 bit</strong></li>
+    <li>VPN = 32 − 12 = <strong>20 bit</strong></li>
+    <li>PTEs = 2²⁰ = 1M</li>
+    <li>Page table 크기 = 1M × 4B = <strong>4 MB / process</strong></li>
+  </ul>
+  <h3>Page Table Base Register</h3>
+  <ul>
+    <li>x86: <code>CR3</code> / RISC-V: <code>satp</code></li>
+    <li>Context switch 시 변경</li>
+  </ul>
+  <h3>PTE 비트 ★</h3>
+  <ul>
+    <li><strong>P</strong> (Present/Valid) — 메모리에 있는가</li>
+    <li><strong>R/W</strong> — Read/Write 권한</li>
+    <li><strong>U/S</strong> — User/Supervisor</li>
+    <li><strong>A</strong> (Accessed) — 최근 접근</li>
+    <li><strong>D</strong> (Dirty) — 수정됨</li>
+  </ul>
+  <h3>Demand Paging</h3>
+  <ul>
+    <li>메모리 = Disk의 cache. 필요할 때만 page 로드</li>
+    <li>Eviction 시 dirty page만 disk에 write back</li>
+    <li>Locality 덕분에 가능</li>
+  </ul>
+  <h3>Page Fault 3종 ★</h3>
+  <table>
+    <tr><th>종류</th><th>설명</th></tr>
+    <tr><td><strong>Major</strong></td><td>Disk에 있음. I/O 필요</td></tr>
+    <tr><td><strong>Minor</strong></td><td>Disk I/O 없이 처리 (lazy alloc, prefetched)</td></tr>
+    <tr><td><strong>Invalid</strong></td><td>SIGSEGV</td></tr>
+  </table>
+  <h3>Advanced Tricks</h3>
+  <ul>
+    <li><strong>Shared Memory</strong> — 같은 PFN을 여러 PTE</li>
+    <li><strong>Copy-on-Write</strong> — fork()의 핵심. share + RO mark, write 시 copy</li>
+    <li><strong>Memory-mapped File</strong> — 파일을 메모리처럼</li>
+  </ul>
+  <h3>Paging 단점 (다음 챕터 동기)</h3>
+  <ul>
+    <li>매 메모리 접근에 PTE 읽기 1번 추가 → <em>2배 느림</em> → TLB 필요</li>
+    <li>Page table 자체가 큼 → Multi-level 필요</li>
+  </ul>
+</div>
+
+<!-- Chapter 9 -->
+<div class="card" id="ch9">
+  <h2><span class="num">9</span>Multi-level PT · TLB</h2>
+  <h3>Linear PT 문제</h3>
+  <ul>
+    <li>4 MB/process × 1024 procs = 4 GB. 대부분 invalid → 낭비</li>
+  </ul>
+  <h3>해결책</h3>
+  <ul>
+    <li><strong>Hybrid (Multics)</strong> — segment마다 PT</li>
+    <li><strong>Multi-level PT</strong> — page-sized 단위로 chop. Tree 구조</li>
+  </ul>
+  <h3>Multi-level 계산법 ★★</h3>
+  <div class="formula">한 page에 PTE 수 = page_size / PTE_size = 2^k
+→ 각 level의 index 비트 수 = k</div>
+  <h3>Q26-29 (38-bit, 2KB, 4B PTE)</h3>
+  <ul>
+    <li>Offset = 11 bit</li>
+    <li>VPN = 27 bit</li>
+    <li>한 page PTE 수 = 2KB/4B = 512 = 2⁹ → <strong>각 level = 9 bit</strong></li>
+    <li>3-level: PD1=9, PD2=9, PT=9, offset=11</li>
+  </ul>
+  <h3>실제 CPU</h3>
+  <table>
+    <tr><th>아키</th><th>Levels</th><th>분할</th></tr>
+    <tr><td>x86 32</td><td>2</td><td>10+10+12</td></tr>
+    <tr><td>x86_64</td><td>4</td><td>9+9+9+9+12</td></tr>
+    <tr><td>최신 x86_64</td><td>5</td><td>9×5+12 (57-bit VA)</td></tr>
+  </table>
+  <h3>TLB ★</h3>
+  <ul>
+    <li>MMU의 HW cache. SRAM. 16~256 entries. Fully associative. LRU</li>
+    <li>인기 변환 cache → page table walk 생략</li>
+    <li>Hit rate 보통 90%+ (locality)</li>
+    <li>PTE 전체를 cache (PFN뿐 아니라)</li>
+  </ul>
+  <h3>TLB Miss 처리</h3>
+  <table>
+    <tr><th>SW-managed</th><th>HW-managed</th></tr>
+    <tr><td>OS trap → walk</td><td>MMU 직접 walk</td></tr>
+    <tr><td>PT format 자유</td><td>HW 종속</td></tr>
+    <tr><td>예: MIPS</td><td>예: x86, ARM, RISC-V</td></tr>
+  </table>
+  <h3>Context Switch + TLB</h3>
+  <ul>
+    <li>Stale entry 문제 → <strong>flush</strong> (PTBR 변경 시 자동)</li>
+    <li>해결: <em>ASID</em>(Address Space ID)로 tag → flush 불필요</li>
+    <li>Pinning — 커널 메모리 같은 공통 entry는 고정</li>
+  </ul>
+  <h3>TLB Shootdown (Multi-core)</h3>
+  <ul>
+    <li>한 core가 PT 수정 → 다른 core에 IPI 보내 invalidate</li>
+    <li>IPI는 수백 cycle → 비싸다</li>
+  </ul>
+  <h3>Cache + TLB 통합</h3>
+  <ul>
+    <li><strong>VIPT</strong> (Virtually Indexed, Physically Tagged) — TLB와 cache 병렬 lookup → critical path 단축. Modern CPU 표준</li>
+  </ul>
+</div>
+
+</div>
+
+<!-- Exam Traps -->
+<div class="card" id="exam-traps" style="margin-top:14px">
+  <h2><span class="num">⚠</span>시험 함정 모음 (Q 번호별)</h2>
+  <ul>
+    <li><strong>Q2</strong> — usys.S 매크로는 user stub. handler 아님. <em>No</em></li>
+    <li><strong>Q4</strong> — scheduler()는 매번 처음부터 재실행 X. swtch 호출 직후로 이어 실행. <em>No</em></li>
+    <li><strong>Q6</strong> — scheduler() 호출자(mpmain)는 ptable.lock 안 가짐. <em>No</em></li>
+    <li><strong>Q7</strong> — DMA는 CPU 개입 없이 데이터 이동. <em>No</em></li>
+    <li><strong>Q9</strong> — INT는 privileged 아님. 다른 4개(PTBR/seg table/IN/TLB)는 privileged. <em>No</em></li>
+    <li><strong>Q11</strong> — Signal은 kernel→user. I/O→CPU는 interrupt. <em>No</em></li>
+    <li><strong>Q12</strong> — '6개 모두 3세대에 처음'은 부정확. <em>No</em></li>
+    <li><strong>Q13</strong> — Private file mapping은 CoW. file/타 프로세스 안 보임. <em>No</em></li>
+    <li><strong>Q14</strong> — Upcall은 kernel→user 알림. user가 privileged 명령 실행 X. <em>No</em></li>
+    <li><strong>Q18</strong> — (3)-sleep 잘못. (3)은 yield, (5)가 sleep</li>
+    <li><strong>Q19</strong> — (2)-main(), (6)-brk() 잘못</li>
+    <li><strong>Q20</strong> — Zombie 안 됨: 부모가 먼저 죽음 / wait() 중</li>
+    <li><strong>Q21</strong> — Non-preempt: (3),(4),(5)</li>
+    <li><strong>Q22</strong> — Preempt: (1),(3),(4),(5),(6)</li>
+  </ul>
+</div>
+
+<!-- Formulas -->
+<div class="card" id="formulas" style="margin-top:14px">
+  <h2><span class="num">📐</span>핵심 공식</h2>
+  <h3>Scheduling Metrics</h3>
+  <div class="formula">Turnaround time  = T_completion − T_arrival
+Response time   = T_firstrun  − T_arrival
+Waiting time    = ready queue에 머문 시간
+
+알고리즘별 평균 turnaround/response 계산:
+1. Gantt chart 그리기
+2. 각 process별 (T_completion, T_firstrun) 구하기
+3. (∑ 값) / N</div>
+  <h3>Page Table 크기</h3>
+  <div class="formula">Offset bits  = log₂(page size)
+VPN bits     = (VA bits) − (offset bits)
+PTE 수       = 2^(VPN bits)
+Linear PT 크기 = (PTE 수) × (PTE size)</div>
+  <h3>Multi-level Page Table</h3>
+  <div class="formula">한 page에 들어가는 PTE 수 = (page size) / (PTE size) = 2^k
+→ 각 level의 index 비트 수 = k
+
+Levels = ceil( (VPN bits) / k )</div>
+  <h3>Memory Access 횟수 (per data ref)</h3>
+  <div class="formula">Static reloc / Base+Bound:  1 (직접)
+Linear PT (no TLB):         2 (PTE 1 + data 1)
+N-level PT (no TLB):        N+1 (PTE×N + data 1)
+With TLB hit:               1 (변환에 메모리 접근 0)
+With TLB miss (N-level):    N+1</div>
+  <h3>Q33-38 패턴 (program access analysis)</h3>
+  <div class="formula">예: a[4096], b[4096], c[4096] (각 16KB = 4 page)
+   for i,j: c[i] = a[i] + b[j]  → 3 × 4096² 데이터 접근
+
+Static reloc:    3 × 4096²
+Linear PT:       3 × 4096² × 2
+TLB access:      3 × 4096² (모든 데이터에 TLB lookup)
+TLB miss (∞):    12 (cold miss only, 4 page × 3 array)
+With TLB:        3 × 4096² + 12</div>
+</div>
+
+<div class="card" style="margin-top:14px;text-align:center;background:linear-gradient(135deg,#1f2433,#0f131c);border-color:var(--accent-2)">
+  <h2 style="color:var(--accent-2);border:none;padding:0;justify-content:center">🎯 시험 직전 마지막 점검</h2>
+  <ul style="text-align:left;display:inline-block;margin-top:10px">
+    <li>Process state diagram 그릴 수 있는가? (전이 6개)</li>
+    <li>FCFS/SJF/STCF/RR/MLFQ Gantt chart 그릴 수 있는가?</li>
+    <li>Page table 크기 계산할 수 있는가?</li>
+    <li>Multi-level PT bit 분할 할 수 있는가?</li>
+    <li>Internal vs External fragmentation 발생 메커니즘 설명할 수 있는가?</li>
+    <li>fork/exec/wait 동작 설명할 수 있는가?</li>
+    <li>CoW가 fork에 어떻게 도움 되는지 설명할 수 있는가?</li>
+    <li>TLB shootdown 왜 필요한지 설명할 수 있는가?</li>
+    <li>Privileged 명령 vs Non-privileged 구분할 수 있는가? (특히 INT)</li>
+    <li>Signal vs Interrupt vs Upcall 방향 정확한가?</li>
+  </ul>
+</div>
+
+</div>
+</body></html>

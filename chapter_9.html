@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch9: 고급 페이지 테이블 · TLB | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>🚀 고급 페이지 테이블 · TLB <span class="num">Chapter 9</span></h1>
+  <div class="subtitle">Advanced Page Tables & TLB</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a><a href="#interactive">시뮬레이터</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>Linear Page Table 문제:</strong> 32-bit + 4KB → 4MB/process. 1024 procs = 4GB. 그런데 대부분 invalid → 낭비.</li>
+<li><strong>해결책 1: Hybrid (Paging + Segmentation):</strong> 각 segment(code/heap/stack)마다 page table 1개. 사용 안 하는 segment는 PT 없음. <em>Multics</em>의 방식.</li>
+<li><strong>해결책 2: Multi-Level Page Table ★:</strong> Page table을 page-sized 단위로 chop → tree 구조. Invalid한 PT page 자체를 미할당. Sparse 주소공간에 효율적.</li>
+<li><strong>각 level bit 수 계산법:</strong> 한 page에 들어가는 PTE 수 = page_size / PTE_size = 2^k → 각 level이 k bit. (시험 단골)</li>
+<li><strong>실제 CPU:</strong> x86 32-bit = 2-level (10+10+12). x86_64 = 4-level (PML4, 9+9+9+9+12). RISC-V = satp register.</li>
+<li><strong>Multi-level의 단점:</strong> 주소 변환에 더 많은 메모리 접근 (각 level마다 PTE 읽기). 4-level이면 walk에 4번 + 데이터 1번 = 최대 5번 메모리 접근.</li>
+<li><strong>TLB ★:</strong> MMU의 HW cache. 인기 있는 V→P 변환을 캐시 → page table walk 생략. SRAM으로 구현, fully associative, 16~256 entries, LRU.</li>
+<li><strong>TLB Hit Rate:</strong> Locality (temporal + spatial) 덕분에 보통 90%+. TLB miss 시 page table walk.</li>
+<li><strong>TLB Miss 처리 2종:</strong> SW-managed (OS trap → PT walk → TLB load) vs HW-managed (MMU 직접 walk). x86은 HW-managed.</li>
+<li><strong>Context Switch 시 TLB:</strong> 다른 프로세스의 stale entry 있으니 flush. 해결책: (1) Pinning (커널 메모리 같이 공통된 entry는 고정), (2) <em>ASID</em>(Address Space ID)로 tag → flush 불필요.</li>
+<li><strong>TLB Shootdown:</strong> Multi-core에서 한 core가 PT 수정 시, 다른 core의 stale TLB entry 무효화 필요. IPI로 통지. IPI는 수백 cycle.</li>
+<li><strong>Cache + TLB 통합:</strong> 현대 CPU는 VIPT(Virtually Indexed, Physically Tagged) — TLB와 cache lookup 병렬 → critical path 단축.</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용</h2>
+<h3>1. 도입 — Linear Page Table의 문제</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이건 어쩔 수 없죠 — 페이지 테이블이라는 게 결국 주소 변환을 위해서 필요한 건 맞아요. 그런데 막상 우리 어드레스 스페이스의 상단 부분은 사용 안 하고 있잖아요. 회색 칠 공간은 사용이 안 되고 있어요. 하지만 이 회색 공간을 위한 페이지가 설정되어 있나요? 설정되어 있지 않아요. 8개월이 있죠. 미니어 page table입니다.</div>
+<p>핵심 관찰: <strong>Most of the page table is unused, full of invalid entries.</strong></p>
+<p>32-bit + 4KB page → 4MB per process. 1024 processes → 4GB. 게다가 그 중 대부분이 invalid. 너무 낭비!</p>
+<h3>2. 해결책 1: Hybrid (Paging + Segmentation)</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Multics의 address translation 방식. Segment는 변환 단위, 각 segment 별로 page table을 두는 방식.</div>
+<div class="diagram">   Virtual Address (32-bit, 4KB page):
+   ┌────┬────────────────────────────────┬──────────────┐
+   │Seg │      VPN (within segment)      │   Offset     │
+   │(2) │              (18)              │    (12)      │
+   └────┴────────────────────────────────┴──────────────┘
+
+   Seg value:
+   00 → unused segment
+   01 → code
+   10 → heap
+   11 → stack
+
+   Segment Table (per process):
+   ┌───┬─────────────────┬───────┐
+   │   │  Page Table Base│ Limit │
+   ├───┼─────────────────┼───────┤
+   │ 0 │      (unused)   │   0   │
+   │ 1 │  &PT_code       │   N   │
+   │ 2 │  &PT_heap       │   M   │
+   │ 3 │  &PT_stack      │   K   │
+   └───┴─────────────────┴───────┘</div>
+<p>Pros:</p>
+<ul><li>Page table 메모리 절감 (사용 안 하는 segment는 PT 없음)</li><li>Segment 자유로운 grow</li><li>Page or segment 단위 sharing</li></ul>
+<p>Cons:</p>
+<ul><li>Page table 자체가 큰 sparse segment에 대해 여전히 큰 메모리</li><li>Page table을 contiguous 할당 → external fragmentation</li></ul>
+<h3>3. 해결책 2: Multi-Level Page Table ★★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Linear page table이었는데 그거를 tree 형태로 바꿔요. 좀 더 정확하게는 Radix tree. Page table을 page-sized 단위로 자르고서 — 만약에 page table 페이지 중에서 그 안에는 entry가 정보가 입력된다면, page table 페이지 자체를 한 장을 안 해요. 그리고 그 정보를 담고 있는 디렉토리라는 걸 앞에 두는 거예요.</div>
+<div class="diagram">   Linear Page Table              Multi-Level Page Table
+
+   ┌───────────┐                  Page Directory
+   │ 1 valid   │                  ┌───────────┐
+   │ 1 valid   │                  │valid → PT0│
+   │ 0 invalid │                  │  invalid  │ ← 미할당!
+   │ 0 invalid │                  │valid → PT2│
+   │ 0 invalid │                  │  ...      │
+   │ 0 invalid │                  └───────────┘
+   │ 1 valid   │                       │
+   │ ...       │                       ▼
+   │ 1 valid   │                  ┌──────┐  ┌──────┐
+   │ ...       │                  │  PT0 │  │  PT2 │
+   │ 0 invalid │                  │      │  │      │
+   │ ...       │                  └──────┘  └──────┘
+   └───────────┘
+   ↑
+   대부분이 invalid도              → Sparse 주소공간에 효율적
+     모두 메모리 차지                   사용한 만큼만 PT 메모리 차지</div>
+<h4>주소 형식과 변환</h4>
+<p><strong>VA = ⟨Page Directory Index, Page Table Index, Page Offset⟩</strong></p>
+<div class="diagram">   Virtual Address
+   ┌──────────┬──────────┬────────────┐
+   │ PD Index │ PT Index │   Offset   │
+   └────┬─────┴────┬─────┴─────┬──────┘
+        │          │           │
+        ▼          │           │
+   ┌──────────┐    │           │
+   │ Page Dir │    │           │
+   │ entry──┐ │    │           │
+   └────────┼─┘    │           │
+            │      ▼           │
+            │ ┌──────────┐     │
+            └→│Page Table│     │
+              │ entry──┐ │     │
+              └────────┼─┘     │
+                       ▼       ▼
+                ┌──────────────────┐
+                │   PFN  │ Offset  │ Physical Address
+                └──────────────────┘</div>
+<h4>각 Level Bit 수 계산법 ★ (시험 단골)</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>페이지 텔레비전입니다. 원래는 이게 되게 컸잖아요. page table에서는 page directory에 있는 행의 갯수가 미디어 page table이라고 생각했을 때 걔를 페이지로 나눠야 합니다.</div>
+<p><strong>핵심 공식</strong>:</p>
+<ol><li>Page에 들어가는 PTE 수 = Page Size / PTE Size = 2^k</li><li>각 level의 index 비트 수 = k</li></ol>
+<h4>교과서 예제: 30-bit VA, 512B page</h4>
+<pre><code>Virtual address    = 30 bit
+Page size          = 512 byte = 2^9 → offset = 9 bit
+VPN                = 30 - 9 = 21 bit
+PTE size           = 4 byte (가정)
+PTEs per page      = 512 / 4 = 128 = 2^7 → PT index = 7 bit
+PD entries         = 21 - 7 = 14 bit → 2^14 entries
+
+→ 2-level 구성: [PD index 14] [PT index 7] [Offset 9]</code></pre>
+<h4>Q26-29 (38-bit VA, 2KB page) 풀이 ★</h4>
+<pre><code>Virtual address    = 38 bit
+Page size          = 2 KB = 2^11 → offset = 11 bit
+VPN                = 38 - 11 = 27 bit
+PTE size           = 4 byte
+PTEs per page      = 2KB / 4B = 512 = 2^9 → 각 level = 9 bit
+
+3-level: [PD1: 9] [PD2: 9] [PT: 9] [Offset: 11]
+         = 9+9+9+11 = 38 bit ✓</code></pre>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q26:</strong> Physical 최대 = 2^27 frames × 2KB = 2^38 / 2^11 × 2^11 = ... PTE의 PFN이 26-bit면 2^26 × 2KB = <strong>128 MB</strong>.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q27:</strong> Linear PT = 2^27 × 4B = <strong>512 MB</strong>.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q28:</strong> 3-level: PD1=9, PD2=9, PT=9, offset=11.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q29:</strong> 한 page-table page에 들어가는 PTE 수 = 2^9 = <strong>512</strong>.</div>
+<h4>Pros & Cons</h4>
+<p>Pros:</p>
+<ul><li>Sparse 주소공간에 compact (사용한 만큼만)</li><li>각 PT가 page에 fit → 메모리 관리 쉬움</li><li>HW가 walk 쉬움</li><li>External frag 없음</li></ul>
+<p>Cons:</p>
+<ul><li>주소 변환에 더 많은 메모리 access (각 level마다 PTE 읽기)</li><li>더 복잡한 HW</li></ul>
+<h3>4. 실제 CPU의 Page Table</h3>
+<table>
+<tr><th>아키텍처</th><th>구조</th><th>주소 분할</th></tr>
+<tr><td>Intel x86 32-bit</td><td>2-level</td><td>10 (PD) + 10 (PT) + 12 (offset). PTBR = CR3</td></tr>
+<tr><td>Intel x86_64</td><td>4-level (PML4)</td><td>9+9+9+9 + 12 (offset). 48-bit linear → 52-bit physical</td></tr>
+<tr><td>최신 x86_64</td><td>5-level</td><td>57-bit virtual address. 5×9 + 12</td></tr>
+<tr><td>RISC-V</td><td>Sv39, Sv48</td><td>satp register</td></tr>
+</table>
+<h3>5. xv6의 Virtual Address Space</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>xv6는 4GB 중 상위 2GB는 OS kernel에 쓰고, 하위 2GB를 user space에서 써요. 여기에 우리가 평상시에 대충 그리는 그림들이 있죠. xv6에서는 stack이 4KB 고정이고 자라나지 못해. 그리고 heap만 위로 자라나게 됩니다.</div>
+<div class="diagram">   xv6 Virtual Address Space (per process)
+   ┌─────────────────┐ 4GB
+   │ Kernel Memory   │  ← 상위 2GB는 모든 프로세스 공통 (kernel)
+   │ (모든 process    │     - kernel text/data
+   │  공유)           │     - device memory (직접 매핑)
+   ├─────────────────┤ 2GB
+   │     Heap        │
+   │      ↑          │
+   │   ──proc->sz──  │  ← heap의 현재 경계
+   │                 │
+   │  Stack (4KB)    │  ← 고정 크기, 자라나지 못함
+   ├─────────────────┤
+   │     Data        │
+   ├─────────────────┤
+   │     Code        │
+   └─────────────────┘ 0
+
+   ★ Linux는 1:3로 나눠요 (1GB kernel, 3GB user).
+   ★ 64-bit이면 비율이 훨씬 더 비대칭.</div>
+<h4>xv6 PTE — Virtual vs Physical</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>CR3에 쓰여있는 값도, page directory entry에 쓰여 있는 값도, page table entry에 쓰여 있는 값도 — 결과적으로 모두 physical address이기 때문에 virtual address가 아닙니다. 우리가 대부분의 프로그램에서 사용하는 모듈 주소는 virtual address이지만, page table 구조에서 사용하는 숫자는 다 physical address. 과제할 때 이 차이를 인지를 하면 훨씬 과제가 쉬워집니다.</div>
+<h3>6. TLB (Translation Lookaside Buffer) ★★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>그래서 중요한 아키텍처 발전이 있어요. TLB라고 합니다. 메모리 한 번 갈 때마다 — 1나노세컨드 동안 명령을 50번이나 할 일이 있다는 얘기예요. 그러니까 메모리 접근을 줄이는게 되게 중요한 거에요.</div>
+<h4>TLB의 동작</h4>
+<p>MMU의 HW cache. 인기 있는 virtual→physical 변환을 캐시.</p>
+<div class="diagram">   매 메모리 참조마다:
+
+       VA  ┌────────┐  TLB Hit (대부분)    PA → Memory
+        ──→│  TLB   │ ─────────────────→
+           │ 16~256 │
+           │entries │  TLB Miss (드물게)
+           └────────┘ ─→ Page Table Walk → PFN → load TLB
+
+   특징:
+   - SRAM으로 구현 (빠름)
+   - Fully associative (모든 entry 병렬 검색)
+   - LRU 교체 정책
+   - 16 ~ 256 entries (Multi-level: L1 = 100, L2 = 1000)</div>
+<h4>TLB Entry 구조</h4>
+<div class="diagram">   ┌───────┬──────────┬─────────────────────────┐
+   │ Valid │ Tag(VPN) │ Value (PTE 전체)        │
+   ├───────┼──────────┼─────────────────────────┤
+   │   1   │ 0x1000   │ V R M Prot PFN 0x1234   │
+   │   1   │ 0x2400   │ V R M Prot PFN 0x8800   │
+   │   0   │   -      │     -                   │
+   └───────┴──────────┴─────────────────────────┘
+
+   * TLB는 PTE 전체를 캐시 (PFN뿐 아니라 protection bit도)</div>
+<h4>Locality가 TLB를 효과적이게 함</h4>
+<p>프로세스가 사용하는 page는 많아도, 매 시점 ‘인기 있는’ page는 적음.</p>
+<p>Locality 2종:</p>
+<ul><li><strong>Temporal locality</strong>: 최근 접근한 page를 곧 다시 접근</li><li><strong>Spatial locality</strong>: 인접 page도 곧 접근</li></ul>
+<h4>TLB Miss 처리 2종</h4>
+<table>
+<tr><th></th><th>Software-managed</th><th>Hardware-managed</th></tr>
+<tr><td>Walk 주체</td><td>OS (trap 후 OS가 PT 읽음)</td><td>MMU가 직접 PT walk</td></tr>
+<tr><td>Page table format</td><td>OS 자유</td><td>HW가 정함 (CR3, satp 형식)</td></tr>
+<tr><td>특권 명령</td><td>TLB 조작 명령 (privileged)</td><td>없음</td></tr>
+<tr><td>장점</td><td>flexibility</td><td>빠름 (trap overhead 없음)</td></tr>
+<tr><td>단점</td><td>매 miss마다 trap 비용</td><td>HW 복잡, format 종속</td></tr>
+<tr><td>예</td><td>MIPS</td><td>x86, ARM, RISC-V</td></tr>
+</table>
+<div class="lecture"><span class="speaker">정진규 교수님</span>그래서 빠른 퀴즈 — TLB의 entry를 넣거나 지우는 명령어가 privileged 명령일까요? Privileged. 왜냐하면 user가 멋대로 TLB를 조작할 수 있다면 어떤 메모리든 접근 가능해지니까.</div>
+<h3>7. Context Switch와 TLB</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>TLB는 Virtual Address(VPN)를 PFN으로 변환해주잖아요. 이 VPN이라는 건 프로세스들 사이에서 unique한가요? 아니면 서로 중복되는 애가 되지 않아요? 중복되죠. 그러니까 만약에 TLB에 어떤 VPN을 넣어놨는데 context switch가 생기면 — 걔를 그대로 쓰면 될까요? 안 되죠. 이전 프로세스의 주소 정보가 남아있는 겁니다.</div>
+<h4>해결 방법 1: TLB Flush</h4>
+<p>Context switch마다 TLB 전체 비움. x86은 PTBR(CR3)에 write 시 자동 flush.</p>
+<p>문제: 새 프로세스의 첫 메모리 접근들이 모두 TLB miss → 성능 저하.</p>
+<h4>해결 방법 2: Pinning</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>프로세스들 사이에서 share하는 virtual memory 정보들은 TLB 안에서 고정시켜 놓는 기능이 있어요. 핀을 꽂는다는 의미. 커널 메모리는 모든 프로세스에서 공통이니 pinning.</div>
+<h4>해결 방법 3: ASID (Address Space ID) ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>TLB가 이제 개선이 돼서 이렇게 ASID까지 함께 저장한다는 거에요. TLB가 저장하는 게 entry가 하나 추가됐어요. Address space ID. 여러분들 쉽게 생각하면 PID라고 생각합니다. TLB에 이제 PID를 함께 넣어주는 거예요.</div>
+<div class="diagram">   TLB with ASID:
+   ┌──────┬──────┬──────┬──────┬──────┐
+   │ VPN  │ PFN  │valid │ prot │ ASID │
+   ├──────┼──────┼──────┼──────┼──────┤
+   │  10  │ 100  │  1   │ rwx  │   1  │  ← 프로세스 1
+   │  10  │ 170  │  1   │ rwx  │   2  │  ← 프로세스 2 (동일 VPN!)
+   │ ...  │      │      │      │      │
+   └──────┴──────┴──────┴──────┴──────┘
+
+   → ASID로 구분되니 context switch 시 flush 불필요
+   → 다른 프로세스의 entry도 공존 가능</div>
+<p>Modern x86은 ASID 지원 (PCID — Process Context ID).</p>
+<h3>8. Multi-core와 TLB Shootdown</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Multi-core 환경에서는 TLB shootdown이라는 게 발생을 해요. 왜냐하면 TLB 정보가 변경이 되면 — 내 local TLB만 flush 시키는 게 아니라 다른 코어에도 IPI라는 걸 보내서 그 코어가 내고 있는 TLB를 invalidate. flush 시키는 문제를 유발하고, 이걸 TLB shootdown이라고 해요.</div>
+<p>동작:</p>
+<ol><li>한 core(initiating)가 page table 수정</li><li>다른 core의 TLB에 stale entry 가능 → coherence 문제</li><li>HW가 자동 coherence 안 함 → OS 책임</li><li>Initiating core가 IPI(Inter-Processor Interrupt)로 다른 core에 통지</li><li>Remote core가 TLB invalidate (entry 단위 또는 전체)</li></ol>
+<p>비용: IPI는 수백 cycle. 대량 PT 수정은 매우 느림.</p>
+<h3>9. Cache + TLB 통합</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>요즘 아키텍처는 주소변환과 캐시메모리 적용을 동시에 어떻게 하냐 — Virtual Address가 주어지면 offset만 가지고서 cache에 넣어. VPN은 TLB로 내려와요. 마지막에 cache에서 나오는 PFN에 대해서 tag 매칭을 할 때 — 주소변환에서 나타난 PFN을 가지고 tag 매칭을 해요.</div>
+<table>
+<tr><th>아키텍처</th><th>흐름</th><th>특징</th></tr>
+<tr><td>Physically Addressed Cache</td><td>TLB → PA → Cache</td><td>주소 변환이 critical path. 안전</td></tr>
+<tr><td>Virtually Addressed</td><td>Cache (VA로 lookup) → TLB만 miss 시</td><td>빠르지만 Homonym/Synonym 문제</td></tr>
+<tr><td><strong>VIPT</strong> (Virtually Indexed, Physically Tagged)</td><td>TLB와 Cache lookup 병렬 → PFN으로 tag 비교</td><td>Modern CPU 표준. 양쪽 장점 결합</td></tr>
+</table>
+<h3>10. TLB 성능 향상 기법</h3>
+<ol class="flow"><li><strong>TLB reach 증가</strong> (= entries × page size). Superpage 지원 (2MB, 1GB)</li><li><strong>Multi-level TLB</strong> — 예: Intel Haswell: L1 ITLB 128 (4-way), L1 DTLB 64 (4-way), L2 STLB 1024 (8-way)</li><li><strong>Algorithm/Data structure를 TLB-friendly하게</strong></li></ol>
+</section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>Linear page table이 비효율적인 이유는?</summary><div>대부분의 가상 주소공간이 사용 안 됨. Linear PT는 모든 VPN에 대해 PTE 자리 차지 → 4MB/process는 sparse 사용에 비해 큼.</div></details></div>
+<div class="self-check"><details><summary>Multi-level page table의 핵심 아이디어는?</summary><div>PT를 page-sized 단위로 chop. 한 page가 모두 invalid면 그 page 자체를 할당 안 함. Page directory가 어느 PT page가 valid한지 track. Tree 구조로 sparse 표현 효율적.</div></details></div>
+<div class="self-check"><details><summary>38-bit VA + 2KB page + 4B PTE에서 3-level PT 각 level bit 수? (Q28)</summary><div>Offset = 11 bit (2KB). PT page에 들어가는 PTE = 2KB/4B = 512 = 2^9 → PT index = 9 bit. 남은 VPN = 38-11-9 = 18 → PD2 = 9 bit, PD1 = 9 bit.</div></details></div>
+<div class="self-check"><details><summary>Multi-level의 단점은?</summary><div>주소 변환에 더 많은 메모리 access (각 level마다 PTE 읽기). 4-level x86_64는 walk에 4번 + 데이터 1번 = 최대 5번 메모리 접근 → TLB 필수.</div></details></div>
+<div class="self-check"><details><summary>TLB가 효과적인 이유 (locality)는?</summary><div>Temporal: 최근 접근한 page를 곧 다시 접근. Spatial: 인접 page도 곧 접근. TLB는 인기 있는 변환을 cache → 대부분 TLB hit.</div></details></div>
+<div class="self-check"><details><summary>Software vs Hardware-managed TLB의 trade-off?</summary><div>SW: TLB miss마다 OS trap → 느림. PT format 자유. HW: MMU 직접 PT walk → 빠름. PT format이 HW 종속 (CR3, satp register 형식).</div></details></div>
+<div class="self-check"><details><summary>Context switch 시 TLB 처리 옵션은?</summary><div>(1) 전체 flush (간단, 첫 접근 모두 miss). (2) ASID로 tag → flush 불필요, 다른 프로세스 entry와 공존. Modern CPU는 ASID 사용. (3) 전역 page는 pinning.</div></details></div>
+<div class="self-check"><details><summary>TLB shootdown은 무엇이며 비용은?</summary><div>Multi-core에서 한 core가 PT 수정 시, 다른 core의 stale TLB entry 무효화 필요. 수정한 core가 IPI(Inter-Processor Interrupt)로 통지 → invalidate. IPI는 수백 cycle → 비싸다.</div></details></div>
+<div class="self-check"><details><summary>VIPT cache가 인기 있는 이유는?</summary><div>TLB와 cache lookup을 병렬. TLB가 PFN을 내놓으면 cache의 physical tag와 비교 → hit/miss 결정. Physically-addressed의 안전성 + Virtually-addressed의 속도.</div></details></div>
+</section>
+<section id="interactive"><h2><span class="icon">🎮</span>인터랙티브 도구</h2>
+
+<div class="interactive-box">
+<h3>📊 Page Table 계산기</h3>
+<p style="color:var(--text-2);font-size:14px">VA bits / Page size / PTE size를 입력해 시험 문제를 직접 풀어보세요</p>
+<div class="controls">
+  <label>VA bits: <input type="number" id="va-bits" value="32" min="16" max="64" onchange="calcPaging()"></label>
+  <label>Page size bits: <input type="number" id="page-bits" value="12" min="8" max="20" onchange="calcPaging()"></label>
+  <label>PTE size (B): <input type="number" id="pte-size" value="4" min="2" max="8" onchange="calcPaging()"></label>
+</div>
+<div id="paging-result"></div>
+<div style="margin-top:14px;padding:10px;background:rgba(255,184,107,0.1);border-radius:6px;font-size:13px">
+  <strong>Q26-29 풀어보기:</strong> VA=38, page=2KB(11bit), PTE=4B → 위 입력해서 확인!
+</div>
+</div>
+
+<div class="interactive-box" style="margin-top:14px">
+<h3>🔄 TLB 시뮬레이터 (4-entry, LRU)</h3>
+<div class="controls">
+  <button onclick="access(0)">VPN 0</button>
+  <button onclick="access(1)">VPN 1</button>
+  <button onclick="access(2)">VPN 2</button>
+  <button onclick="access(3)">VPN 3</button>
+  <button onclick="access(4)">VPN 4</button>
+  <button onclick="access(5)">VPN 5</button>
+  <button onclick="tlbReset()">Reset</button>
+</div>
+<div class="controls">
+  <button onclick="tlbDemo([0,0,1,1,2,2,3,3,4,0])">데모: 시간 지역성</button>
+  <button onclick="tlbDemo([0,1,2,3,4,0,1,2,3,4])">데모: 큰 워킹셋 (스래싱)</button>
+  <button onclick="tlbDemo([0,1,0,1,0,1,2,3,2,3])">데모: 핫 페이지</button>
+</div>
+<div id="tlb-state"></div>
+</div>
+
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트 — Q26-38 완전 정리</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q26 (38-bit VA, 2KB page, physical 최대):</strong> PFN이 26-bit이면 2KB × 2^26 = <strong>128 MB</strong></div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q27 (Linear PT 한 주소공간):</strong> 2^27 PTEs × 4B = <strong>524,288 KB = 512 MB</strong></div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q28 (3-level VA 분할):</strong> PD1=9, PD2=9, PT=9, offset=11 (각 page에 2^9=512 PTE)</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q29 (한 PT page에 들어가는 PTE 수):</strong> 2^9 = <strong>512</strong></div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q30 (sparse 주소공간 3-level 표현 시 page 수):</strong> 답안 키 = <strong>121 pages</strong>. PD1 1개 + PD2들 + PT들 + 데이터 page들의 합.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q31 (Page size):</strong> Offset bit 수에서 계산. 답: <strong>64 KB</strong>.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q32 (Seg+Paging 주소 변환):</strong> A=0xA1234 / B=invalid (segfault) / C=0x1BABE / D=segfault (no write perm) / E=question error</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q33-38 (Program memory access analysis)</strong></div>
+<div class="exam-point"><span class="label">시험 포인트</span>&nbsp;&nbsp;<code>volatile int a[4096], b[4096], c[4096];</code> &nbsp; 각 16KB = 4 pages</div>
+<div class="exam-point"><span class="label">시험 포인트</span>&nbsp;&nbsp;<code>for(i=0;i&lt;4096;i++) for(j=0;j&lt;4096;j++) c[i] = a[i] + b[j];</code></div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q33 Static reloc:</strong> 4096×4096×3 (직접 메모리 접근)</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q34 Base+bound:</strong> 3 × 2^24 (변환은 register, 1번 접근=1 메모리)</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q35 Linear PT:</strong> 4096×4096×3 × 2 (PTE 1번 + 데이터 1번 = 2번)</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q36 Data TLB access:</strong> 3 × 2^24 (모든 데이터 접근마다 TLB 조회)</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q37 Data TLB miss (infinite TLB):</strong> 12 (a/b/c 각 4 page = 12 cold miss)</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q38 With TLB:</strong> (4096×4096×3) + 12 (TLB hit는 변환에 메모리 접근 X)</div>
+</section>
+
+<nav class="prev-next"><a href="chapter_8.html"><span class="nav-label">← 이전</span>📑 Ch8: 페이징</a><a href="midterm.html" class="right"><span class="nav-label">다음 →</span>🎯 중간고사 정리</a></nav>
+</div>
+
+<script>
+function calcPaging(){
+  const va=parseInt(document.getElementById('va-bits').value)||32;
+  const ps=parseInt(document.getElementById('page-bits').value)||12;
+  const pte=parseInt(document.getElementById('pte-size').value)||4;
+  const offset=ps,vpn=va-offset,ptes=Math.pow(2,vpn),size=ptes*pte;
+  const fmt=b=>b<1024?b+'B':b<1024*1024?(b/1024).toFixed(1)+'KB':b<1024*1024*1024?(b/(1024*1024)).toFixed(1)+'MB':(b/(1024*1024*1024)).toFixed(2)+'GB';
+  const ppp=Math.pow(2,ps)/pte,pti=Math.log2(ppp),rem=vpn-pti;
+  let levels;
+  if(rem<=pti)levels=`2-level: PD ${rem} bit + PT ${pti} bit + offset ${offset} bit`;
+  else{const lvls=Math.ceil(rem/pti)+1;levels=`${lvls}-level (각 ${pti} bit + offset ${offset} bit)`;}
+  document.getElementById('paging-result').innerHTML=`
+    <div class="metric">Offset: <span>${offset} bit</span></div>
+    <div class="metric">VPN: <span>${vpn} bit</span></div>
+    <div class="metric">총 PTE 수: <span>${ptes.toLocaleString()}</span></div>
+    <div class="metric">Linear PT 크기: <span>${fmt(size)}</span></div>
+    <div style="margin-top:12px;background:var(--code);padding:10px;border-radius:6px;color:var(--text-2);font-size:13.5px">
+      <strong style="color:var(--accent-2)">Multi-level (PT가 한 page에 들어가도록):</strong><br>
+      Page당 PTE 수 = ${Math.pow(2,ps)}/${pte} = ${ppp} = 2<sup>${pti}</sup><br>
+      → ${levels}
+    </div>`;
+}
+window.addEventListener('DOMContentLoaded',()=>{if(document.getElementById('va-bits'))calcPaging();});
+
+
+let tlb=[];const TLB_SIZE=4;let stats={hits:0,misses:0,total:0};
+function access(vpn){
+  stats.total++;
+  const idx=tlb.findIndex(e=>e.vpn===vpn);
+  let result;
+  if(idx>=0){stats.hits++;result=`VPN ${vpn} → TLB Hit (PFN ${tlb[idx].pfn})`;tlb[idx].t=stats.total;}
+  else{stats.misses++;const pfn=vpn*7%100;result=`VPN ${vpn} → TLB Miss → page table walk → PFN ${pfn}`;
+    if(tlb.length>=TLB_SIZE){let m=0;for(let i=1;i<tlb.length;i++)if(tlb[i].t<tlb[m].t)m=i;tlb[m]={vpn,pfn,t:stats.total};}
+    else tlb.push({vpn,pfn,t:stats.total});}
+  renderTLB(result);
+}
+function renderTLB(la){
+  const h=tlb.map(e=>`<div class="tlb-entry">VPN ${e.vpn} → PFN ${e.pfn} <small style="color:var(--muted)">(t=${e.t})</small></div>`).join('')||'<em style="color:var(--muted)">비어있음</em>';
+  document.getElementById('tlb-state').innerHTML=`
+    <div><strong>TLB 상태 (${tlb.length}/${TLB_SIZE}, LRU):</strong></div>
+    <div class="tlb-list">${h}</div>
+    <div style="margin-top:10px">
+      <div class="metric">Hits: <span>${stats.hits}</span></div>
+      <div class="metric">Misses: <span>${stats.misses}</span></div>
+      <div class="metric">Hit rate: <span>${stats.total>0?(stats.hits/stats.total*100).toFixed(1)+'%':'0%'}</span></div>
+    </div>
+    ${la?`<div style="margin-top:10px;color:var(--accent-2)">▶ ${la}</div>`:''}`;
+}
+function tlbReset(){tlb=[];stats={hits:0,misses:0,total:0};renderTLB();}
+function tlbDemo(s){tlbReset();let i=0;const tick=()=>{if(i<s.length){access(s[i++]);setTimeout(tick,400);}};tick();}
+window.addEventListener('DOMContentLoaded',()=>{if(document.getElementById('tlb-state'))renderTLB();});
+</script>
+</body></html>

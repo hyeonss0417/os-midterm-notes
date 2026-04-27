@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch6: 가상메모리 API | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>🧠 가상메모리 API <span class="num">Chapter 6</span></h1>
+  <div class="subtitle">Virtual Memory APIs</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>Level of Indirection (Lampson 격언):</strong> "Every problem in CS can be solved by adding another level of indirection — except too many levels". Virtual Memory도 이런 indirection의 한 예시.</li>
+<li><strong>VM의 3대 목표:</strong> (1) <em>Protection</em> — 프로세스간 isolation + 협력 시 부분 sharing. (2) <em>Transparency</em> — 큰 연속 메모리 공간 환상. (3) <em>Efficiency</em> — fragmentation 최소화 + HW 지원.</li>
+<li><strong>주소 공간 (Address Space) 레이아웃:</strong> 0(unused) → Code(.text) → Data(.data/.bss) → Heap(↑성장) → ... → Stack(↓성장) → Kernel.</li>
+<li><strong>VM 핵심 특성:</strong> 각 프로세스 private 가상주소공간 + run-time 변환 (MMU) + Lazy allocation (필요할 때만 물리 메모리 할당).</li>
+<li><strong>Memory APIs 계층:</strong> 응용 → libc (malloc/free, calloc, realloc) → syscall (brk/sbrk: heap 경계 변경, mmap: 매핑).</li>
+<li><strong>brk = "break"의 약자:</strong> Heap과 빈 공간의 경계. malloc()이 내부적으로 brk/sbrk 호출. 프로그래머가 직접 brk 호출 금지.</li>
+<li><strong>mmap:</strong> Address space에 메모리 영역 매핑. <em>File mapping</em>(파일 backing) vs <em>Anonymous mapping</em>(0-fill backing).</li>
+<li><strong>Sharing 4가지 조합 (시험 단골):</strong> Private/Shared × File/Anonymous = 4가지. <strong>Private는 Copy-on-Write</strong> — 변경이 작성한 프로세스에만 보이고 file에도 안 써짐.</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용</h2>
+<h3>1. 도입 — Level of Indirection ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>그런 전에 한 가지 되게 컴퓨터 사이언스의 중요한 principle 중에 하나예요. Level of Indirection이라는 건데요.</div>
+<p>Indirection = 한 번 거쳐가는 것. A→C로 직접 가는 게 아니라 A→B→C로.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>버틀러 램슨이라고 하는 분 — 튜링 어워드 수상자 (CS 분야의 노벨상). 이런 말을 하시고: <em>'Every problem in computer science can be solved by adding another level of indirection — except for the problem of too many levels of indirection.'</em></div>
+<div class="callout"><span class="label">Lampson's Indirection Quote</span>‘컴퓨터 사이언스의 모든 문제는 indirection을 하나 추가하면 풀린다 — 단 indirection이 너무 많아지는 문제를 제외하고.’ — Butler Lampson, 1992 Turing Award. <br><br>VM도 indirection의 예시. Flash memory, Virtual machine 등 여러 영역에 적용됨.</div>
+<h3>2. 왜 VM이 필요한가 — Protection 복습</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>우리가 메모리 관점에서 다시 protection 이야기 조금 더 되돌아 봅시다. Physical memory가 있을 때 OS가 메모리에 로딩되어 있고, 나머지 프로세스들이 각자 이렇게 메모리에 로딩되어 있으면 — 이런 식으로 physical memory를 프로세스들이 바로 할 때에 있으면 우리가 문제가 있다고 했죠. 이렇게 남의 메모리를 접근할 수 있는 문제. 즉 protection이 안 된단 말이에요.</div>
+<p>해결: 중간에 abstraction 추가. 새로운 추상화 = <strong>Virtual Address / Virtual Memory</strong>.</p>
+<h3>3. VM의 3대 목표 ★</h3>
+<h4>(1) Protection</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>프로세스 간 protection — 한 프로세스의 failure가 다른 녀석한테 영향을 주면 안 돼요. 그걸 isolation이라고도 표현하죠. 하지만 추가적으로 필요에 따라서는 협력적인 프로세스들은 서로 메모리를 좀 공유할 수도 있어야 돼요.</div>
+<h4>(2) Transparency</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>뭔가 투명하다는 게 — 각 프로세스는 막상 이 virtual memory가 적용이 되면 내가 physical memory를 남과 공유하고 있다는 걸 전혀 몰라요.</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>프로그래머 관점에서는 나는 그냥 하나의 매우 큰 메모리를 가지고 있다고 생각하고 프로그래밍을 하면 돼요. 여러분들 프로그래밍할 때 메모리가 되게 모자라 어떻게 하지? 이런 거 고민하면서 프로그래밍한 적 있어요? 없죠.</div>
+<div class="callout"><span class="label">MS-DOS 시대 (40년 전)</span>옛날 8086 + MS-DOS 시절은 메모리가 638KB만 자유롭게 썼고, 게임이 디바이스 드라이버로 인해 부족해서 ‘이 게임은 640KB 필요한데 638KB만 있어서 안 돌아!’ 같은 문제가 비일비재했음. 사용자가 메모리 매니지먼트를 직접 해야 했음. 요즘은 OS의 VM 덕분에 신경 안 써도 됨.</div>
+<h4>(3) Efficiency</h4>
+<p>Fragmentation 최소화 + HW 지원으로 시간 효율성 확보. (자세한 건 다음 챕터)</p>
+<h3>4. Virtual Address Space Layout</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이런 virtual memory가 적용이 됐을 때 각 프로세스가 바라보는 메모리는 이렇게 생겨요. 각 프로세스의 메모리, 주소 공간.</div>
+<p>각 프로세스의 가상 주소공간 (Virtual Address Space):</p>
+<div class="diagram">   0          ┌─────────────────┐
+              │     unused      │
+              ├─────────────────┤
+   read-only  │  .text, .init   │  ← Code (Read-Only segment)
+              │  .rodata        │
+              ├─────────────────┤
+              │  .data, .bss    │  ← Initialized/Uninitialized Data
+              ├─────────────────┤
+              │      Heap       │  ← malloc 영역 (위로 ↑ 성장)
+              │       ↓ brk     │
+              ├─────────────────┤
+              │                 │
+              │  (큰 빈 공간)    │  ← 미사용
+              │                 │
+              ├─────────────────┤
+              │      Stack      │  ← 함수 호출 (아래로 ↓ 성장)
+              │       ↑         │
+              ├─────────────────┤
+   N-1        │ Kernel Memory   │  ← 사용자에게 안 보임
+              └─────────────────┘
+
+   2^32 (32-bit) = 4 GB
+   2^64 (64-bit) = 16 EB (엑사바이트, 무한대급)</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>16 EB가 얼마나 큰지 알아요? 숫자로 말을 표현할 수는 있지만 — 이게 너무 큰 공간이에요. 사실상 무한대.</div>
+<p>영역의 분류:</p>
+<ul><li><strong>Static area</strong> — exec() 시 할당. Code & Data.</li><li><strong>Dynamic area</strong> — 런타임에 할당, grow/shrink. Heap & Stack.</li></ul>
+<h3>5. VM 핵심 특성 3가지</h3>
+<ol class="flow">
+<li><strong>Private 가상 주소공간</strong> — 각 프로세스가 자기 것. 크고 연속적. 가상 주소는 프로세스 private (다른 프로세스에 의미 없음)</li>
+<li><strong>Run-time Address Translation</strong> — MMU가 매 메모리 참조 시 가상→물리 변환</li>
+<li><strong>Lazy Allocation</strong> — 실제 물리 메모리는 필요할 때만 할당. 프로세스가 자기 모든 주소공간을 resident일 필요 없음</li>
+</ol>
+<h3>6. Memory APIs — libc부터 syscall까지</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>우리가 여러분들의 프로그램 안에서는 이런 류의 함수들을 이용해서 메모리를 할당하죠. malloc, free 이런 거. 하지만 이거는 사실 C library 안에서 어떤 일이냐 — 이른바 heap이라는 큰 공간을 크게 확대해놓고 이 안에서 할당한 거. 이게 free예요.</div>
+<div class="diagram">   Application
+       │
+       │ malloc/free/calloc/realloc
+       ▼
+   ┌────────┐
+   │  libc  │  ← heap 내부에서 동적 할당 관리
+   └────┬───┘
+        │ brk/sbrk (heap 경계 변경)
+        │ mmap (새 메모리 영역 추가)
+        ▼
+   ┌──────────┐
+   │    OS    │  ← 진짜 메모리 영역 할당/해제
+   └──────────┘</div>
+<h4>malloc / free</h4>
+<p>libc의 함수. heap 내부에서 동적 할당 관리. 진짜로 heap 크기를 늘릴 필요가 있으면 brk syscall 호출.</p>
+<pre><code>void *malloc(size_t size);  // 성공: void* (할당된 메모리), 실패: NULL
+void free(void *ptr);       // malloc으로 받은 메모리 해제</code></pre>
+<h4>brk / sbrk syscall</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>brk는 break의 약자에요. break는 무슨 break일까요? heap과 stack의 경계를 긋는 break에요. brk는 system call로 애플리케이션 프로세스가 brk system call을 통해서 자기의 heap의 경계를 정해줘요.</div>
+<pre><code>int brk(void *addr);                  // break를 절대 주소로 설정
+void *sbrk(intptr_t increment);       // break를 increment만큼 이동</code></pre>
+<div class="exam-point"><span class="label">시험 포인트</span>일반적인 프로그래머는 brk/sbrk 직접 호출 금지! libc(malloc)가 알아서 호출. 직접 호출하면 libc 내부 상태가 깨짐.</div>
+<h3>7. mmap — 메모리 매핑 ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>mmap이 메모리 매핑이라는 뜻입니다. Address Space 내부에서 mmap을 통해서 메모리 공간을 하나 만들 수 있어요. OS가 시스템을 통해서 만들어줘요. 이 메모리 매핑 영역은 뭔가에 백킹이 되는 거에요.</div>
+<pre><code>void *mmap(void *addr, size_t length, int prot, int flags,
+           int fd, off_t offset);</code></pre>
+<table>
+<tr><th>파라미터</th><th>의미</th></tr>
+<tr><td>addr</td><td>매핑 시작 주소 (page-aligned). NULL이면 커널이 결정</td></tr>
+<tr><td>length</td><td>매핑 크기</td></tr>
+<tr><td>prot</td><td>PROT_EXEC / PROT_READ / PROT_WRITE / PROT_NONE</td></tr>
+<tr><td>flags</td><td>MAP_PRIVATE / MAP_SHARED / MAP_ANONYMOUS</td></tr>
+<tr><td>fd, offset</td><td>file mapping에 사용</td></tr>
+</table>
+<h4>File Mapping vs Anonymous Mapping</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>백킹 스토어의 종류가 일반적인 파일인 경우 그것을 file mapping이라고 표현하고요. 백킹스토어가 존재하지 않는 것을 Anonymous Mapping이라고 해요. Anonymous가 익명이잖아요. 이름이 없는 mapping.</div>
+<table>
+<tr><th>종류</th><th>Backing Store</th><th>접근 시</th></tr>
+<tr><td>File mapping</td><td>일반 파일</td><td>메모리 read/write = file의 해당 위치 read/write</td></tr>
+<tr><td>Anonymous mapping</td><td>없음 (zero-page)</td><td>0으로 초기화된 새 메모리 영역</td></tr>
+</table>
+<h4>Shared vs Private — 4가지 조합</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이런 메모리 매핑의 속성이 Shared/Private이 있어요. Shared mapping일 경우에는 그 메모리에 대한 수정이 다른 프로세스에게 보여요. 아니면 Private mapping으로 속성을 지정하면 그때는 그 메모리에서 수정하는 것이 다른 프로세스한테 보이지 않아요.</div>
+<table>
+<tr><th></th><th>File</th><th>Anonymous</th></tr>
+<tr><td><strong>Private</strong></td><td>Private file mapping (변경 시 CoW)</td><td>Private anonymous mapping</td></tr>
+<tr><td><strong>Shared</strong></td><td>Shared file mapping (변경이 file에 반영)</td><td>Shared anonymous mapping (IPC용)</td></tr>
+</table>
+<h4>Private 매핑은 Copy-on-Write ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Private mapping은 file에 대해 copy-on-write. 처음엔 file 내용을 share하다가 write 시 OS가 private copy를 만들어 그 copy에 write. <strong>File에도 write back 안 됨. 다른 프로세스에 안 보임.</strong></div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q13 핵심:</strong> ‘Memory-mapped file with private mapping → 변경이 같은 파일을 매핑한 다른 프로세스에 보인다’? <em>No</em>. Private mapping은 CoW. 변경은 작성한 프로세스에만 보이고 file에도 안 써짐. 다른 프로세스에 안 보임.</div>
+<h3>8. Q&A from class</h3>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. Heap과 stack 사이에 mmap을 받으면 충돌 안 나나요?</div><div class="a"><strong>A.</strong> 맞아요, 날 수 있어요. 근데 이게 너무 커서(2^64면 16 EB) 중간에 적당한 위치에서 mmap 해버리면 충돌이 사실상 안 일어나요.</div></div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. 그러면 그냥 heap에 할당해도 될 텐데 왜 mmap을 쓰나요?</div><div class="a"><strong>A.</strong> (1) 다른 프로세스랑 공유 가능 (heap은 못 함). (2) 큰 메모리를 한 번에 받기 효율적. (3) 파일을 메모리처럼 다룰 수 있음.</div></div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. Pipe/socket이랑 mmap shared memory 중 어느 게 더 자주 쓰나요?</div><div class="a"><strong>A.</strong> 케이스 바이 케이스. 명확한 답 없음. mmap은 메모리 카피 줄여서 빠름. pipe/socket은 streaming I/O에 적합.</div></div>
+</section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>Lampson의 indirection 격언이 무엇인가? VM과 어떻게 연관되나?</summary><div>‘Every problem in CS can be solved by adding another level of indirection’. VM도 응용의 가상 주소를 MMU가 물리 주소로 변환하는 indirection 메커니즘. 단점은 ‘too many levels’ 자체.</div></details></div>
+<div class="self-check"><details><summary>Virtual Memory의 3대 목표는?</summary><div>Protection (보호/격리/공유), Transparency (큰 연속 메모리 환상), Efficiency (fragmentation 최소화 + HW 지원).</div></details></div>
+<div class="self-check"><details><summary>주소공간의 layout 영역들을 위→아래로 나열하시오.</summary><div>0(unused) → Code(.text/.rodata) → Data(.data/.bss) → Heap(↑성장, brk pointer) → 빈 공간 → Stack(↓성장) → Kernel virtual memory.</div></details></div>
+<div class="self-check"><details><summary>malloc과 brk의 관계는?</summary><div>malloc은 libc 함수 — heap 관리. heap이 부족하면 brk/sbrk syscall로 kernel이 break를 옮겨 heap 확장. 사용자가 직접 brk 호출 금지.</div></details></div>
+<div class="self-check"><details><summary>mmap의 4가지 매핑 종류는?</summary><div>Private file / Shared file / Private anonymous / Shared anonymous. flag로 구분 (MAP_PRIVATE/MAP_SHARED + MAP_ANONYMOUS).</div></details></div>
+<div class="self-check"><details><summary>Private mapping의 변경이 다른 프로세스에 안 보이는 이유는? (Q13)</summary><div>Copy-on-Write. 처음엔 같은 page를 share하지만 write 시 OS가 private copy를 만들어 그 copy에 write. File에도 write back 안 됨. 변경은 작성한 프로세스에만 보임.</div></details></div>
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q13:</strong> Memory-mapped file with private mapping → 변경은 다른 프로세스에 안 보임. 정답: No.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Private mapping은 CoW. File에 write back 안 됨.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>brk = ‘break’ (heap과 빈 공간의 경계).</div>
+<div class="exam-point"><span class="label">시험 포인트</span>malloc/free는 libc 함수. brk/sbrk/mmap이 syscall.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>mmap의 4가지 조합 (Private/Shared × File/Anon) 외우기.</div>
+</section>
+
+<nav class="prev-next"><a href="chapter_5.html"><span class="nav-label">← 이전</span>📊 Ch5: CPU 스케줄링</a><a href="chapter_7.html" class="right"><span class="nav-label">다음 →</span>🗺️ Ch7: 주소 변환 (정적/동적·Base+Bound·Segmentation)</a></nav>
+</div>
+
+<script></script>
+</body></html>

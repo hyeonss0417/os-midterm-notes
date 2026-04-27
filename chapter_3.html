@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch3: 인터럽트·시스템콜·업콜 | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>⚡ 인터럽트·시스템콜·업콜 <span class="num">Chapter 3</span></h1>
+  <div class="subtitle">Interrupt, System Call, Upcall</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>User → Kernel 전환 3가지:</strong> (1) <em>Interrupt</em> — 외부 HW가 발생 (timer, disk, keyboard). (2) <em>Exception</em> — CPU 명령어 실행 중 예외 발생 (divide-by-zero, segmentation fault). (3) <em>System Call</em> — 응용이 의도적으로 trap 명령으로 커널에 요청. <strong>System call도 exception 메커니즘 위에 구현됨.</strong></li>
+<li><strong>Kernel → User 전환:</strong> (1) 새 process/thread 시작, (2) interrupt/exception/syscall에서 return, (3) context switch, (4) <em>Upcall</em> (UNIX signal) — 커널이 사용자 핸들러 호출.</li>
+<li><strong>Interrupt 처리 흐름:</strong> 현재 user 컨텍스트를 <em>interrupt stack</em>(per-core kernel stack)에 저장 → 사전 등록된 ISR(Interrupt Service Routine) 실행 → 완료 후 <code>iret</code>으로 user mode 복귀.</li>
+<li><strong>Interrupt Masking:</strong> Interrupt handler는 interrupt off 상태로 실행 (재진입 방지). x86: <code>CLI</code>(disable), <code>STI</code>(enable). 둘 다 <strong>privileged 명령</strong>.</li>
+<li><strong>System Call 메커니즘:</strong> 사용자 측 stub(usys.S의 <code>SYSCALL</code> 매크로)이 syscall 번호를 register에 넣고 <code>INT</code>로 trap → 커널의 trap handler가 syscalls[] 테이블 lookup → <code>sys_*()</code> 함수 호출.</li>
+<li><strong>Upcall (UNIX Signal):</strong> Kernel → User 방향. signal handler ≈ interrupt vector / signal stack ≈ interrupt stack / signal masking ≈ interrupt mask. <em>Ctrl+C</em>가 대표적.</li>
+<li><strong>Q14 함정:</strong> Upcall은 user code가 privileged 명령을 실행하게 해주는 게 <em>아니다</em>. 반대 방향(kernel → user notify)임.</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용</h2>
+<h3>1. 도입 — 모드 전환은 언제, 어떻게 일어나는가</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>우리가 protection이라는 것에서 privileged instruction, memory protection, and interrupt라는 세 가지 기능을 제공한다는 거고. 그러면 도대체 그 protection의 핵심인데 언제, 어떻게, 이 정도에 대해서 파악이 될까요? 마음의 속언입니다. 예상할 수 있겠지만 그 다음 슬라이드는 user에서 다시 kernel로 돌아오는, 이번 슬라이드 먼저 설명할 건 user에서 kernel로 가는 — user mode에서 kernel mode로 변환이 언제 발생하는지, 어떤 일이 있을 때 발생하는지.</div>
+<p>교수님은 모드 전환을 두 방향으로 나누어 설명합니다:</p>
+<table>
+<tr><th>방향</th><th>발생 상황</th></tr>
+<tr><td>User → Kernel</td><td>(1) Interrupt, (2) Exception, (3) System Call</td></tr>
+<tr><td>Kernel → User</td><td>(1) 새 process 시작, (2) interrupt/exception/syscall return, (3) context switch, (4) Upcall(signal)</td></tr>
+</table>
+<h3>2. User → Kernel: 첫 번째 — Interrupt</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Interrupt라는 것이 있어서 — 하드웨어가 어떻게 되는지 interrupt라는 것을 유발시킬 수 있게 — 그러면 CPU가 이른바 interrupt handling이라고 한다. 다양한 하드웨어에 의해서 발생이 되고요. 이 interrupt 메커니즘이 발생하면 CPU가 현재 하던 일을 멈추고 OS의 핸들러로 호출해요.</div>
+<p>Interrupt = <strong>외부 하드웨어가 발생시키는 비동기 이벤트</strong>:</p>
+<ul><li><strong>Timer</strong> — 주기적으로 발생 (CPU 컨트롤 회수의 핵심)</li><li><strong>Disk I/O 완료</strong> — read/write 끝나면 인터럽트로 알림</li><li><strong>Keyboard input</strong> — 키 누르면 인터럽트</li><li><strong>Network packet 도착</strong></li></ul>
+<div class="lecture"><span class="speaker">정진규 교수님</span>즉 user mode에서 하던 일을 멈추고 OS의 핸들러, 즉 kernel mode로 변환이 되고, OS에 지정된 핸들러를 수행한다고 — interrupt handler입니다.</div>
+<h3>3. User → Kernel: 두 번째 — Exception</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>CPU가 명령어를 실행하다가 이른바 exception이라는 상황이 발생하면, 현재 user mode에서 어떤 명령어를 실행하다가 exception이 발생하면, 하던 일을 멈추고 exception 핸들러를 실행합니다. OS의 인구. 이게 exception입니다. 우리말로 예외 상황입니다.</div>
+<p>Exception은 CPU가 스스로 발생시키는 이벤트. <strong>프로그램이 예기치 못한 일을 실행할 때, 명령어를 실행할 수 없다고 판단</strong>.</p>
+<p>Exception의 대표적인 예:</p>
+<table>
+<tr><th>예외</th><th>발생 상황</th><th>OS 동작</th></tr>
+<tr><td>Divide-by-Zero</td><td>0으로 나눗셈 시도</td><td>SIGFPE 시그널 → 프로세스 종료</td></tr>
+<tr><td>Segmentation Fault</td><td>허용되지 않은 메모리 접근</td><td>SIGSEGV → 프로세스 종료</td></tr>
+<tr><td>Page Fault</td><td>유효한 가상 주소지만 메모리에 없음</td><td>페이지를 디스크에서 로드 (복구 가능!)</td></tr>
+</table>
+<div class="lecture"><span class="speaker">정진규 교수님</span>디바이드 바이젠 — 영어로 나눗셈을 할 수 없잖아요. 그래서 divide by zero하면 통합을 멈추죠. 이게 CPU에서 ‘너의 프로그램은 이상한대로 가고 있어. 너 이상 못해.’ 라고 멈추는 거예요. 내부적으로 exception이라는 일이 발생하고 OS의 exception handler가 호출이 되고, OS의 exception handler가 뭘 하냐? ‘너무 너 죽어’.</div>
+<h3>4. User → Kernel: 세 번째 — System Call (Trap)</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>System call은 exception의 일종이에요. exception 메커니즘을 이용해서 구현이 돼요. 하지만 이때는 프로세스가 사실은 의도적으로 커널한테 어떤 operation을 요청하려고 부활하는 섹션입니다. 그래서 이걸 우리가 trap이라고 부릅니다.</div>
+<div class="callout"><span class="label">핵심 포인트</span>System call ⊂ Exception 메커니즘. 응용이 INT(IA-32), SYSCALL(x86_64), ECALL(RISC-V) 같은 <strong>특수 trap 명령</strong>으로 의도적으로 exception을 발생시킴. CPU는 mode를 kernel로 바꾸고 사전 등록된 trap handler로 점프.</div>
+<p>CPU가 보는 관점에선 syscall도 그냥 일종의 exception일 뿐. 차이는 ‘의도적/계획된’ vs ‘예기치 못한’.</p>
+<h3>5. Interrupt 처리의 디테일</h3>
+<p>교수님이 강조한 흐름:</p>
+<ul class="flow">
+<li>사용자 프로세스가 CPU에서 명령어 실행 중</li>
+<li>Interrupt 발생 (예: timer)</li>
+<li>현재 user 프로세스의 context (registers: IP, SP, 등)를 <strong>interrupt stack</strong>에 저장</li>
+<li>모드를 user → kernel로 변경</li>
+<li>사전 등록된 ISR (Interrupt Service Routine)로 점프</li>
+<li>ISR 실행 (interrupt off 상태)</li>
+<li>완료 후 <code>iret</code>으로 user 프로세스 재개 (context 복원)</li>
+</ul>
+<h4>Interrupt Stack — Per-Core Kernel Stack</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Interrupt stack은 per-core, kernel memory에 위치. 보통 process/thread는 둘 다 있어요 — kernel stack과 user stack. Interrupt stack은 kernel stack의 일부에요.</div>
+<div class="diagram">   User stack            Kernel stack (per-core)
+   ┌─────────┐           ┌─────────┐
+   │  Main   │           │ Handler │ ← interrupt가 도착하면
+   │ Func 1  │           │  Frame  │   여기에 user context 저장 후
+   │ Func 2  │           │  ...    │   handler 실행
+   │   SP    │           │   SP    │
+   └─────────┘           └─────────┘</div>
+<h4>Interrupt Masking — 왜 핸들러는 interrupt off 상태로 실행?</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Interrupt handler는 interrupts off 상태로 실행돼요. 핸들러 실행 중에 또 다른 interrupt가 들어오면 재진입(reentrancy) 문제가 생기거든요. 핸들링 완료 후 다시 enable. x86에서는 CLI(disable), STI(enable) 명령. 이는 <strong>privileged 명령</strong>.</div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. CLI랑 STI는 privileged 명령일까요? unprivileged 명령일까요?</div><div class="a"><strong>A.</strong> Privileged. 왜냐하면 interrupt라는 메커니즘 자체가 OS가 들어올 수 있는 방법이에요. 내가 interrupt를 disable해버리면 거기서 timer interrupt가 안 됩니다. 그러니까 user에서는 할 수 없는 일로 막아내야 됩니다.</div></div>
+<h4>Return from Interrupt — iret</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Return to interrupt return하잖아. 그건 함수 리턴이랑 똑같죠. 단 그때 모드가 kernel에서 user로 받게 되죠. 그래서 그냥 return을 실행하지 않고 — interrupt에서 return합니다. 그러면 그때 모드를 user로 받습니다. OS 개발자를 개발한다 이럴 때는 진짜 그런 디테일을 다 안해요.</div>
+<div class="callout"><span class="label">왜 일반 ret이 아닌 iret?</span>x86은 일반 ret 명령으로는 mode 전환 불가. <code>iret</code>(interrupt return)이라는 특수 명령으로 user mode로 복귀. CPU에 mode 전환을 위한 특별 프로토콜이 있음.</div>
+<h3>6. System Call의 디테일</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>그래서 system call이라고 하는 건 user에서 OS에 도움이 필요해서 요청하는 OS의 실행을 위반하는 예외자입니다. 이 예외를 유발하기 위해서 trap이라고 하는 exception을 쓰는 겁니다. 이게 exception을 유발해서 kernel의 handler로 호출하는 겁니다. 그러면 그 kernel은 system call을 사용하기 위한 여러 가지 함수의 argument를 받아서 system call로 수행을 하는 거죠.</div>
+<h4>xv6에서 read() syscall이 호출되는 흐름</h4>
+<p>교수님이 예로 든 read() 호출의 내부 흐름:</p>
+<div class="diagram">   User code:  count = read(fd, buffer, nbytes);
+        ↓
+   C library의 짧은 read stub:
+     - syscall 번호 (예: read=0)를 register(eax)에 넣음
+     - INT (trap) 명령 실행
+        ↓ (모드 user→kernel 전환)
+   Kernel trap handler:
+     - 너 system call이구나
+     - syscalls[] 테이블에서 read 번호 조회
+     - sys_read() 함수 호출
+        ↓
+   sys_read() 실행 → 결과 준비
+        ↓
+   Return-from-trap (iret)
+        ↓ (모드 kernel→user)
+   C library stub의 마지막 부분 → user code로 return</div>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이렇게 한 줄이지만 내부적으로 복잡한 일들이 생겨요.</div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. System call이 일반 함수 호출보다 비싼 이유는?</div><div class="a"><strong>A.</strong> 함수 호출은 모두가 동일한 user 모드에서 일어나지만 system call은 mode가 바뀌어요. 모듈을 바꾸는 데 시간이 걸리고, 결과적으로 user에서 kernel로 들어오는 발음 자체가 user 컨텍스트랑 너무 다릅니다. 현재 진행하는 process를 멈추고 상태 정보를 저장하고 OS handler로 진입하고 — 이런 일을 다 수행해야 해서 overhead가 커요.</div></div>
+<h4>xv6 코드 매핑 (과제 관련)</h4>
+<table>
+<tr><th>파일</th><th>역할</th></tr>
+<tr><td><code>vectors.pl</code></td><td>Interrupt vector entry 코드 생성기 (Perl)</td></tr>
+<tr><td><code>trap.c</code></td><td>Trap handler 등록 + 디스패치</td></tr>
+<tr><td><code>trapasm.S</code></td><td>사용자 CPU 상태 저장/복원 (어셈블리)</td></tr>
+<tr><td><code>usys.S</code></td><td>사용자 측 syscall stub (<code>SYSCALL</code> 매크로)</td></tr>
+<tr><td><code>syscall.c</code></td><td>커널 측 syscall handler — <code>syscalls[]</code> 배열에 <code>sys_*()</code> 등록</td></tr>
+</table>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q2:</strong> usys.S의 <code>SYSCALL(name)</code> 매크로는 사용자 측 stub 생성 (user mode에서 실행). 커널 측 핸들러는 syscall.c의 <code>sys_*()</code> 함수들이며 <code>syscalls[]</code> 테이블에 등록됨. 정답: <strong>No</strong> (syscall handler 정의가 아님).</div>
+<h3>7. Kernel → User 전환 — 4가지</h3>
+<ol>
+<li><strong>새 process/thread 시작</strong> — 프로그램의 첫 명령어로 jump</li>
+<li><strong>Return from interrupt/exception/syscall</strong> — 중단된 실행 재개 (<code>iret</code>)</li>
+<li><strong>Context switch</strong> — 다른 프로세스 재개 (Ch 4에서 자세히)</li>
+<li><strong>Upcall (UNIX signal)</strong> — 사용자 프로그램에 비동기 알림 (다음 절)</li>
+</ol>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Kernel에서 user로 들어가는 거는 권한이 있으니까 모드를 user로 바꾸는 게 어렵지 않아요. 어려운 것은 user에서 kernel로 갈 때 — 권한을 부여될 게 없으니까 딱 정해진 이 세 가지 메커니즘을 통해서만 되는 겁니다.</div>
+<h3>8. Upcall (UNIX Signal) ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>마지막으로 upcall이라고 하는 것도 존재해요. system call이 OS에서 kernel로 호출하는 거죠. system call이 user에서 아래로 호출하는 거죠. 그런데 upcall은 kernel에서 — user에서 바로 ‘너 이거 해’ 라고 요청을 합니다. upcall이라고 이쪽으로 호출하니까 upcall이라고 합니다.</div>
+<p>Upcall = <strong>kernel이 user mode handler를 호출</strong>하는 메커니즘. UNIX의 signal이 대표적.</p>
+<p>교수님이 든 예시:</p>
+<ul class="flow"><li><strong>Ctrl+C 누르기</strong> — 키보드 interrupt가 keyboard handler 실행 → 현재 process한테 SIGINT 보냄 → 프로세스의 signal handler 실행</li><li><strong>Sleep 시간 만료</strong> — Timer가 만료되면 SIGALRM</li><li><strong>비동기 I/O 완료</strong> — async/await</li><li><strong>SIGSEGV</strong> — 잘못된 메모리 접근 시 OS가 user 핸들러로 알림</li><li><strong>mmap shared memory에 다른 프로세스가 update</strong> — OS가 알림</li></ul>
+<h4>Upcall vs Interrupt의 동치성</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Kernel implementation often reuses the existing ideas — Signal handler ≈ interrupt vector. Signal stack ≈ interrupt stack. Signal masking ≈ interrupts disabled while handling an interrupt.</div>
+<table>
+<tr><th>Hardware Interrupt 메커니즘</th><th>Software Upcall (Signal) 메커니즘</th></tr>
+<tr><td>Interrupt vector</td><td>Signal handler</td></tr>
+<tr><td>Interrupt stack (kernel)</td><td>Signal stack (user)</td></tr>
+<tr><td>Interrupt masking (CLI)</td><td>Signal masking (signal handler 실행 중 동일 signal 차단)</td></tr>
+</table>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q14:</strong> ‘Upcall은 보호된 프로시저 호출로, OS가 user 프로세스를 위해 privileged 명령을 실행한다’? <em>No</em>. Upcall은 반대 방향: kernel → user mode handler 알림. 사용자 코드가 privileged 명령을 실행하게 해주는 게 아니다.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q11:</strong> ‘Signal은 I/O device가 CPU에 알리는 메커니즘이다’? <em>No</em>. Signal은 kernel이 user process에 알리는 메커니즘 (user-level upcall). I/O→CPU 알림은 <strong>interrupt</strong>.</div>
+</section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>Interrupt와 Signal의 방향 차이는?</summary><div>Interrupt = 외부 HW → CPU/OS. Signal = OS/Kernel → User process. 둘은 방향이 정반대! Q11에서 함정으로 자주 출제.</div></details></div>
+<div class="self-check"><details><summary>Upcall은 무엇이며, 무엇이 아닌가? (Q14 함정)</summary><div>Upcall은 kernel → user mode handler 알림 (예: SIGSEGV, SIGINT 핸들러). User code가 privileged 명령을 실행하게 해주는 게 아니다. UNIX signal이 대표.</div></details></div>
+<div class="self-check"><details><summary>System call은 어떤 메커니즘 위에 구현되는가?</summary><div>Exception (trap) 메커니즘. 특수 trap 명령(INT, SYSCALL, ECALL)으로 exception 발생 → 커널이 syscall handler로 dispatch.</div></details></div>
+<div class="self-check"><details><summary>Interrupt handler는 왜 interrupt off 상태로 실행되는가?</summary><div>재진입(reentrancy) 방지. 핸들러 실행 중 같은/다른 interrupt가 끼어들면 stack이 부풀고 race condition. 핸들러 완료 후 다시 enable. 그래서 interrupt off 명령(CLI)도 privileged.</div></details></div>
+<div class="self-check"><details><summary>xv6에서 read() syscall 호출 흐름을 단계별로 설명하시오.</summary><div>(1) C library read stub이 syscall 번호(0)를 eax에 set + INT 명령 실행 (2) CPU가 mode user→kernel + trap handler로 점프 (3) trap handler가 syscalls[] 테이블에서 sys_read() 호출 (4) sys_read() 실행 → 결과 준비 (5) iret으로 return-from-trap (6) C library stub return.</div></details></div>
+<div class="self-check"><details><summary>CLI/STI가 privileged인 이유는?</summary><div>User가 CLI로 인터럽트를 끄면 timer interrupt를 막아 OS가 영원히 컨트롤 못 가져옴. 그래서 반드시 privileged.</div></details></div>
+<div class="self-check"><details><summary>xv6에서 ISR 등록은 어디서 일어나는가?</summary><div>vectors.pl이 vectors.S 생성 (각 trap vector entry) → trap.c가 setup. 부팅 시 kernel이 ISR 등록.</div></details></div>
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q2:</strong> usys.S의 <code>SYSCALL(name)</code> 매크로는 user 측 stub. 커널 측 handler는 syscall.c의 <code>sys_*()</code>. 정답: No.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q11:</strong> Signal은 kernel→user 알림. I/O→CPU는 interrupt. 정답: No.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q14:</strong> Upcall은 kernel→user mode handler 알림. user가 privileged 명령 실행하게 해주는 게 아님. 정답: No.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>3가지 user→kernel 전환 메커니즘 정확히 외우기: Interrupt(외부 HW), Exception(CPU 예외), System Call(의도적 trap).</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Trap 명령: x86 = <code>INT</code>, x86_64 = <code>SYSCALL</code>, RISC-V = <code>ECALL</code>.</div>
+</section>
+
+<nav class="prev-next"><a href="chapter_2.html"><span class="nav-label">← 이전</span>🛡️ Ch2: 커널 보호</a><a href="chapter_4.html" class="right"><span class="nav-label">다음 →</span>⚙️ Ch4: 프로세스 (CPU 가상화)</a></nav>
+</div>
+
+<script></script>
+</body></html>

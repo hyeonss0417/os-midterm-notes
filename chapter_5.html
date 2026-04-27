@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch5: CPU 스케줄링 | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>📊 CPU 스케줄링 <span class="num">Chapter 5</span></h1>
+  <div class="subtitle">CPU Scheduling</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a><a href="#interactive">시뮬레이터</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>스케줄링 = Policy.</strong> Mechanism(swtch)은 이미 있고, ‘RUNNABLE 작업 중 누구를 다음 실행할지’를 결정.</li>
+<li><strong>두 가지 핵심 metric:</strong> (1) <em>Turnaround Time</em> = 완료시간 − 도착시간 (작업 끝까지). (2) <em>Response Time</em> = 첫 실행시간 − 도착시간 (interactive에 중요).</li>
+<li><strong>알고리즘 진화 (가정 완화 순):</strong> FCFS → SJF (가정1: 동일시간 완화) → STCF (preemptive SJF) → RR (response time) → Priority → MLFQ (가정5: 실행시간 사전지식 완화) → Proportional Share (Lottery/Stride).</li>
+<li><strong>FCFS의 문제:</strong> Convoy Effect — 짧은 작업이 긴 작업 뒤에 갇혀서 대기 시간 폭증.</li>
+<li><strong>SJF는 turnaround optimal</strong> (단, 5가지 가정 만족 시). 도착시간이 다르면 STCF가 더 좋음.</li>
+<li><strong>RR:</strong> Time slice (보통 10~100ms)마다 회전. Response time 우수, turnaround는 보통 SJF보다 나쁨.</li>
+<li><strong>Priority Scheduling:</strong> Starvation 가능. 높은 우선순위가 끊임없이 들어오면 낮은 건 영원히 못 실행.</li>
+<li><strong>MLFQ ★:</strong> 5가지 규칙 — R1: 우선순위 높은 게 먼저, R2: 같으면 RR, R3: 새 작업은 최상위 큐, R4: time allotment 다 쓰면 우선순위↓, R5: 주기 S마다 모두 최상위 boost (starvation 방지).</li>
+<li><strong>R5 (Priority Boost)가 없으면 공격 가능:</strong> Time slice 끝나기 직전 yield → 우선순위 유지하며 CPU 100% 차지.</li>
+<li><strong>Proportional Share:</strong> Weight에 비례하여 CPU 할당. Lottery(확률적), Stride(결정론적).</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용</h2>
+<h3>1. 도입 — 스케줄러는 무엇을 하는가</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>우리에게 많은 작업들이 존재할 때 — 이 스케줄러라는 정책이 존재해서 이 많은 작업들을 실행해서 얼마나 작업을 끝내는 시간을 줄일지, 또는 작업이 빨리빨리 인각을 할지 또는 작업이 냉탕하게 실행될지 — 이런 뭔가의 소기의 목표를 달성하려고 하는 거예요.</div>
+<p>스케줄러의 핵심:</p>
+<ul><li><strong>Mechanism (이미 있음):</strong> Context switch (swtch.S)</li><li><strong>Policy (이번 챕터):</strong> 언제? 누구를?</li></ul>
+<h3>2. Performance Metrics ★</h3>
+<p>스케줄러를 평가하는 척도:</p>
+<table>
+<tr><th>Metric</th><th>공식</th><th>의미</th></tr>
+<tr><td><strong>Turnaround Time</strong></td><td>T_completion − T_arrival</td><td>작업 완료까지 총 시간</td></tr>
+<tr><td><strong>Response Time</strong></td><td>T_firstrun − T_arrival</td><td>첫 실행까지 시간 (interactive에 중요)</td></tr>
+<tr><td>Waiting Time</td><td>Ready queue에 있던 시간</td><td>응답성</td></tr>
+<tr><td>Throughput</td><td>단위 시간당 완료 작업 수</td><td>처리량</td></tr>
+<tr><td>Fairness</td><td>모든 작업이 비슷한 CPU 시간</td><td>공정성</td></tr>
+</table>
+<div class="lecture"><span class="speaker">정진규 교수님</span>우리는 여러분들이 몇 페이지 로딩이 느리면 어떻게 해요? Refresh 버튼 막 누르죠. 답답하니까. 응답속도가 사람들이 기본적으로 빨랐으면 좋겠는 게 일반적인 사람들의 기대란 말이에요.</div>
+<h3>3. Workload 가정 — 점차 완화하면서 알고리즘 진화</h3>
+<p>처음엔 단순하게:</p>
+<ol>
+<li>모든 Job의 실행시간 동일</li>
+<li>모든 Job이 동시 도착</li>
+<li>한번 시작하면 끝까지 (preemption X)</li>
+<li>모든 Job은 CPU only (I/O 없음)</li>
+<li>각 Job의 실행시간을 미리 안다</li>
+</ol>
+<p>이 가정들을 하나씩 완화하며 더 현실적인 알고리즘 등장.</p>
+<h3>4. FCFS (FIFO)</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>이걸 쉽게 표현해요. 그냥 순서대로 — 자비 부착하는 순서대로 스케줄을 하는 거예요.</div>
+<div class="diagram">  3 jobs all arrive at t=0, runtime=10 each:
+
+  CPU: │ A A A A A A A A A A │ B B B B B B B B B B │ C C C C C C C C C C │
+       0                    10                    20                    30
+
+  Turnaround: (10+20+30)/3 = 20</div>
+<h4>Convoy Effect ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>앞에 트럭 하나가 있으면 눈썹이 답답하잖아요. 유희철 우리 형이 어떻게 하는 거야? 마음속으로 생각하는 게 있어. 오래 걸릴 것 같으면 뒤에서도 패드로 끝내고 한번 더 가면 좋겠죠?</div>
+<div class="diagram">  A=100, B=10, C=10:
+
+  CPU: │ A...........(100) │ B(10) │ C(10) │
+       0                  100      110     120
+
+  Turnaround: (100+110+120)/3 = 110  ← 매우 나쁨!
+  → 짧은 작업이 긴 작업 뒤에 갇힘 = Convoy Effect</div>
+<p>FCFS의 특징:</p>
+<ul><li>Non-preemptive</li><li>No starvation (공평)</li><li>구현 매우 쉬움</li><li><strong>치명적 약점: Convoy Effect</strong></li></ul>
+<h3>5. SJF (Shortest Job First)</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>가정1을 완화: 각 Job 실행시간이 다양함. RUNNABLE 중에서 가장 짧은 실행시간을 갖는 녀석을 먼저 택한다는 식의 방식. SJF가 turnaround 기준으로 optimal이라고 알려져 있어요.</div>
+<div class="diagram">  A=100, B=10, C=10 (모두 동시 도착):
+
+  CPU: │ B(10) │ C(10) │ A...........(100) │
+       0      10      20                  120
+
+  Turnaround: (10+20+120)/3 = 50  ← FCFS보다 훨씬 좋음!</div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. SJF의 핵심 비현실적 가정 하나는?</div><div class="a"><strong>A.</strong> ‘각 Job의 실행 시간을 미리 안다’. 현실에서는 모름. 그래서 SJF 자체는 직접 못 쓰고, MLFQ 같은 ‘과거 행동에서 학습’ 방식이 등장.</div></div>
+<p>문제점:</p>
+<ul><li>도착 시간이 다르면 optimal 아님</li><li>Starvation 가능 (긴 작업이 짧은 작업들에 밀려서 영원히 못 실행)</li></ul>
+<h3>6. STCF (Shortest Time-to-Completion First)</h3>
+<p>가정2,3 완화: Preemptive SJF. 새 작업 도착 시 남은 시간이 더 짧으면 preempt.</p>
+<div class="diagram">  A=100 (도착 t=0), B=10 (t=10), C=10 (t=10):
+
+  SJF (non-preemptive):
+  CPU: │ A...........(100) │ B │ C │
+       0                  100 110 120
+  Turnaround: (100+90+100)/3 = 96.7
+
+  STCF (preemptive):
+  CPU: │ A │ B │ C │ A.........(나머지 90) │
+       0  10  20  30                    120
+  Turnaround: (120+10+20)/3 = 50  ← 도착시간 다를 때 더 우수!</div>
+<h3>7. Round Robin (RR) ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Round Robin은 — 돌아가면서 지정된 시간만큼은 그걸 time slice라이더로 할 것이다. Job이 얼마나 실행할지는 모르겠고 다 1초씩 이렇게 번갈아가서 보인다.</div>
+<p>핵심 아이디어: <strong>Run queue를 circular FIFO로</strong>. 각 작업에 time slice 할당.</p>
+<div class="diagram">  A=30, B=30, C=30 with time slice = 1:
+
+  CPU: │ A B C A B C A B C ... A B C │
+       0                            90
+
+  → 한 작업이 한 번에 길게 도는 게 아니라, 작은 quantum씩 돌아가며 실행</div>
+<h4>Time Slice 설정의 trade-off ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Time slice가 너무 짧으면 너무 짧은 시간마다 빈번하게 context switch를 해야 되니까 그 overhead가 커질 거예요. 너무 길면 응답속도가 떨어지고 — 1초씩 10개 있으면 평균 100시간(?)이 걸리겠죠. 그래서 일반적으로 time slice는 10에서 100ms 정도로 세팅합니다.</div>
+<table>
+<tr><th>Time Slice</th><th>장점</th><th>단점</th></tr>
+<tr><td>너무 짧음 (1ms)</td><td>응답성 매우 좋음</td><td>Context switch overhead 폭증</td></tr>
+<tr><td>너무 김 (1초)</td><td>Throughput 좋음</td><td>응답성 나쁨 (interactive 작업 답답)</td></tr>
+<tr><td><strong>적절 (10~100ms)</strong></td><td>응답성/효율 균형</td><td>최적해는 시스템마다 다름</td></tr>
+</table>
+<h4>RR vs SJF — Response Time</h4>
+<p>RR이 도입한 새로운 metric = Response Time. SJF보다 turnaround는 나쁘지만 response는 훨씬 좋음.</p>
+<div class="diagram">  3 jobs A=B=C=30, all arrive t=0:
+
+  SJF:        Response = (0+30+60)/3 = 30,  Turnaround = (30+60+90)/3 = 60
+  RR (TS=1):  Response = (0+1+2)/3 = 1,    Turnaround = (~70+~80+~90)/3 = 80
+
+  → RR이 응답시간 1로 매우 우수, 단 turnaround 다소 손해</div>
+<p>RR의 특징:</p>
+<ul><li>Preemptive</li><li>No starvation</li><li>Response time 우수 → time-sharing 시스템에 적합</li><li>Turnaround는 보통 SJF/STCF보다 나쁨</li></ul>
+<h3>8. Priority Scheduling</h3>
+<p>각 작업에 정적 우선순위 부여. 같은 우선순위 내 RR. Preemptive/non-preemptive 모두 가능.</p>
+<p>System call: <code>nice()</code>, <code>renice()</code>, <code>setpriority()</code>, <code>getpriority()</code> — Linux의 nice 값.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>nice가 얼마나 nice한지를 수치로 표현하는 것이다. nice한 정도가 높으면 나한테 양보 잘하는 것이다. nice를 지정하는 숫자값이 낮으면 오히려 더 그 정도가 높아지는 것이다.</div>
+<p>문제: <strong>Starvation</strong> — 높은 우선순위 작업이 끝없이 들어오면 낮은 작업은 영원히 못 실행.</p>
+<h3>9. I/O-aware Scheduling</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>CPU랑 I/O 장치는 서로 동시에 붙습니다. 둘을 최대한 얘네들한테 결국 작업을 맡겨야 되면 — CPU도 써야 되고 I/O도 해야 되면 동시에 하게 만드는 게 최고예요.</div>
+<div class="diagram">  A: CPU burst → I/O burst → CPU burst → I/O burst → ...
+  B: CPU burst만 (CPU-intensive)
+
+  Not I/O-aware (A의 I/O 시간에 CPU 놂):
+  CPU: │ A │ B...... │
+  Disk:    │ A │   │ A │   │ A │
+
+  I/O-aware (A I/O 동안 B 실행):
+  CPU: │ A1 │ B │ A2 │ B │ A3 │ B │ A4 │ B │
+  Disk:    │ A │   │ A │   │ A │
+  → CPU와 I/O가 동시 활용됨</div>
+<h3>10. xv6의 CPU Scheduler — 가장 단순한 RR</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>xv6는 round-robin scheduling. 매 timer IRQ마다 yield를 강제. trap.c의 trap handler에서 timer interrupt면 yield 호출 → scheduler로 넘어감.</div>
+<pre><code>// trap.c (간략화)
+if(myproc() && myproc()->state == RUNNING && tf->trapno == T_IRQ0+IRQ_TIMER)
+    yield();</code></pre>
+<h3>11. MLFQ (Multi-Level Feedback Queue) ★★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>어떻게 하면 좋을까요? 미래를 알 수 없어. 알면 좋은 스케줄링을 한다는 건 알아요. 답의 실행 시간을 알면 좋은데 알 수 없어요.</div>
+<p>MLFQ의 핵심 아이디어: <strong>과거 행동에서 학습</strong>. 사전 지식 없이 작업의 특성(interactive vs CPU-intensive)을 자동으로 파악.</p>
+<p>MLFQ의 구조:</p>
+<div class="diagram">   Q2 (high)  ─── interactive jobs
+   Q1 (mid)   ─── ?
+   Q0 (low)   ─── CPU-intensive (긴 작업)
+
+   - 큐 사이: priority scheduling (높은 큐 먼저)
+   - 같은 큐 내: round-robin</div>
+<h4>MLFQ 5 Rules ★ (시험 필수)</h4>
+<table>
+<tr><th>Rule</th><th>설명</th></tr>
+<tr><td>R1</td><td>Priority(A) > Priority(B) → A 실행 (B 안 함)</td></tr>
+<tr><td>R2</td><td>Priority(A) = Priority(B) → A, B는 RR로 실행</td></tr>
+<tr><td>R3</td><td>새 작업은 최상위 큐(Q2)에 진입</td></tr>
+<tr><td>R4 <em>(정제됨)</em></td><td>한 큐에서 time allotment 다 쓰면 (CPU 양보 횟수와 무관) 우선순위 ↓</td></tr>
+<tr><td>R5</td><td>주기 S마다 모든 작업을 최상위 큐로 boost (starvation 방지)</td></tr>
+</table>
+<h4>R4의 정제 — Better Accounting</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Time slice가 다 됐을 때 — 사실은 어떤 잡이 자기의 슬라이스를 다 쓰면 그 다음에 다음 레벨이 다음 레벨 큐로 가요. 하지만 만약에 time slice가 다 쓰기 전에 CPU를 양보하면 — 이 time slice는 같은 레벨에 계속 남아있습니다.</div>
+<p>문제: 의도적으로 time slice 끝나기 직전에 yield → 우선순위 유지하며 CPU 차지 가능 (gaming).</p>
+<p>해법 (R4 정제): <strong>Time allotment 누적</strong> — 양보 횟수 무관, 누적 사용 시간이 quantum 다 차면 우선순위 ↓.</p>
+<h4>R5 — Priority Boost ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>계속 스파이더(starvation)을 한단 말이에요. 그래서 priority boost라는 기능이 많아요. 슬라이스를 몇번 쓰면 — 제일 낮은 큐에서 몇번 쓰면 그 잡들은 탑 워커로 운전합니다.</div>
+<p>Boost가 없으면:</p>
+<ul><li>Long-running job이 starvation 가능</li><li>Malicious user가 game 가능</li><li>Job이 시간 따라 행동 변할 때 적응 불가</li></ul>
+<p>Boost가 있으면 — 주기 S마다 모든 작업을 최상위 큐로. Long-running도 다시 실행 기회를 얻음.</p>
+<h3>12. Proportional Share Scheduling</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>우리말로 비례배분 스케줄링이라고 생각하면 돼요. 각 task에 weight가 있어서 CPU를 weight에 비례해서 할당.</div>
+<h4>Lottery Scheduling — 확률적</h4>
+<p>Task i에 ticket m_i 부여. 총 M개 ticket. 매번 random number generator로 winning ticket 뽑음. Task i가 스케줄될 확률 = m_i/M. 평균적으로 weight 비율로 CPU 할당.</p>
+<p>문제: 확률적 → 짧은 구간에선 비율 안 맞을 수 있음.</p>
+<h4>Stride Scheduling — 결정론적</h4>
+<p>Stride = const / tickets. Pass 값을 stride만큼 증가시키며 운영. 매번 pass값 가장 작은 작업 선택.</p>
+<div class="diagram">  Task 1: tickets=3, stride=2
+  Task 2: tickets=2, stride=3
+  Task 3: tickets=1, stride=6
+
+  pass values 초기 = stride values
+
+  time:    0    1    2    3    4    5    6    7    8    9
+  T1 pass: 2    4    4    6    8    8    8   10   10   12
+  T2 pass: 3    3    6    6    6    9    9    9   12   12
+  T3 pass: 6    6    6    6    6    6   12   12   12   12
+                  ↑              ↑          ↑
+              T2 선택         T1 선택   T3 선택  ...
+  → 결정론적 (랜덤 X), 짧은 구간에서도 비율 정확</div>
+</section>
+<section id="interactive"><h2><span class="icon">🎮</span>스케줄러 시뮬레이터</h2>
+<div class="interactive-box"><h3>알고리즘을 선택하면 Gantt chart과 평균 metric이 갱신됩니다</h3>
+<div class="controls">
+  <button class="sched-btn" data-algo="FCFS" onclick="setAlgo('FCFS')">FCFS</button>
+  <button class="sched-btn" data-algo="SJF" onclick="setAlgo('SJF')">SJF</button>
+  <button class="sched-btn" data-algo="STCF" onclick="setAlgo('STCF')">STCF</button>
+  <button class="sched-btn" data-algo="RR" onclick="setAlgo('RR')">RR (TS=1)</button>
+  <button class="sched-btn" data-algo="MLFQ" onclick="setAlgo('MLFQ')">MLFQ</button>
+</div>
+<div style="font-size:13px;color:var(--muted);margin-bottom:8px">프로세스: A(arr=0,r=5), B(arr=1,r=3), C(arr=2,r=8), D(arr=3,r=4)</div>
+<div id="sched-output"></div>
+</div></section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>Turnaround와 Response time의 차이는?</summary><div>Turnaround = T_completion − T_arrival (작업 완료까지 총 시간). Response = T_firstrun − T_arrival (첫 실행까지 시간). RR이 SJF보다 turnaround는 나쁘지만 response는 훨씬 좋다.</div></details></div>
+<div class="self-check"><details><summary>SJF가 turnaround optimal인 가정 5가지는?</summary><div>(1) 모두 같은 시간 / (2) 동시 도착 / (3) preemption 없음 / (4) CPU only / (5) 실행시간 사전에 알려짐. 도착시간이 다르면 STCF가 더 좋음.</div></details></div>
+<div class="self-check"><details><summary>Convoy effect는 어떤 알고리즘에서 발생하며 왜?</summary><div>FCFS. 짧은 작업이 긴 작업 뒤에 도착하면 긴 작업 끝날 때까지 대기 → average turnaround 폭증.</div></details></div>
+<div class="self-check"><details><summary>MLFQ의 5가지 규칙을 나열하시오.</summary><div>R1: Priority(A)>Priority(B) → A 실행. R2: 같은 priority는 RR. R3: 새 작업은 최상위 큐. R4: 한 큐에서 time allotment 다 쓰면 우선순위 ↓ (양보 횟수 무관). R5: 주기 S마다 모두 최상위로 boost.</div></details></div>
+<div class="self-check"><details><summary>MLFQ에서 priority boost가 없으면 어떤 공격이 가능한가?</summary><div>Time slice 끝나기 직전 의도적 yield → CPU 양보로 카운트되어 우선순위 유지 → CPU 100% 사용하면서 interactive로 위장. R4(allotment 기반) + R5(boost)가 함께 막음.</div></details></div>
+<div class="self-check"><details><summary>Lottery vs Stride 차이는?</summary><div>Lottery: 확률적. random number로 ticket 선택. 평균적 m_i/M 비율. Stride: 결정론적. stride = const/tickets. 매번 pass값 가장 작은 작업 선택.</div></details></div>
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q10:</strong> SJF, Priority scheduling, MLFQ(no priority boost) — 셋 다 starvation 가능. 정답: Yes.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q21 (Non-preemptive):</strong> (3), (4), (5) — yield, exit, I/O wait.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q22 (Preemptive):</strong> (1), (3), (4), (5), (6) — 위 + spawn, I/O complete.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q23 (FCFS/SJF/STCF 평균 계산):</strong> 각 알고리즘별 Gantt chart 그려서 response/turnaround 계산. 답안 키 — FCFS: r=3, t=6.5 / SJF: r=2.25, t=5.75 / STCF: r=1, t=5.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q24 (MLFQ 3-queue, TS=1, no boost):</strong> r=0, t=7.25.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q25 (MLFQ + boost 5단위마다, Q1→Q0 순서):</strong> r=0.25, t=7.75.</div>
+</section>
+
+<nav class="prev-next"><a href="chapter_4.html"><span class="nav-label">← 이전</span>⚙️ Ch4: 프로세스 (CPU 가상화)</a><a href="chapter_6.html" class="right"><span class="nav-label">다음 →</span>🧠 Ch6: 가상메모리 API</a></nav>
+</div>
+
+<script>
+const procs = [
+  {id:'A', arrival:0, runtime:5, color:'#7ab7ff'},
+  {id:'B', arrival:1, runtime:3, color:'#ffb86b'},
+  {id:'C', arrival:2, runtime:8, color:'#a5e3a3'},
+  {id:'D', arrival:3, runtime:4, color:'#ff8585'},
+];
+let currentAlgo='FCFS';
+function simulate(algo){
+  const ps=procs.map(p=>({...p,remaining:p.runtime,started:-1,finished:-1}));
+  const tl=[]; let t=0; const TM=100;
+  if(algo==='FCFS'){
+    const s=[...ps].sort((a,b)=>a.arrival-b.arrival);
+    for(const p of s){if(t<p.arrival){for(let i=t;i<p.arrival;i++)tl.push('-');t=p.arrival;}p.started=t;for(let i=0;i<p.runtime;i++)tl.push(p.id);t+=p.runtime;p.finished=t;}
+  }else if(algo==='SJF'){
+    while(ps.some(p=>p.remaining>0)){const r=ps.filter(p=>p.arrival<=t&&p.remaining>0);if(r.length===0){tl.push('-');t++;continue;}r.sort((a,b)=>a.runtime-b.runtime);const p=r[0];if(p.started===-1)p.started=t;for(let i=0;i<p.runtime;i++)tl.push(p.id);t+=p.runtime;p.remaining=0;p.finished=t;}
+  }else if(algo==='STCF'){
+    while(ps.some(p=>p.remaining>0)&&t<TM){const r=ps.filter(p=>p.arrival<=t&&p.remaining>0);if(r.length===0){tl.push('-');t++;continue;}r.sort((a,b)=>a.remaining-b.remaining);const p=r[0];if(p.started===-1)p.started=t;tl.push(p.id);p.remaining--;t++;if(p.remaining===0)p.finished=t;}
+  }else if(algo==='RR'){
+    const TS=1;const q=[];
+    while(ps.some(p=>p.remaining>0)&&t<TM){
+      ps.forEach(p=>{if(p.arrival===t)q.push(p);});
+      if(q.length===0){tl.push('-');t++;continue;}
+      const p=q.shift();if(p.started===-1)p.started=t;tl.push(p.id);p.remaining--;t++;
+      ps.forEach(pp=>{if(pp.arrival>t-1&&pp.arrival<=t)q.push(pp);});
+      if(p.remaining>0)q.push(p);else p.finished=t;
+    }
+  }else if(algo==='MLFQ'){
+    const allot=[1,2,4];const qs=[[],[],[]];
+    ps.forEach(p=>{p.queue=2;p.used=0;p.added=false;});
+    while(ps.some(p=>p.remaining>0)&&t<TM){
+      ps.forEach(p=>{if(p.arrival===t&&!p.added){qs[2].push(p);p.added=true;}});
+      let r=null,ra=-1;for(let q=2;q>=0;q--){if(qs[q].length>0){r=qs[q].shift();ra=q;break;}}
+      if(!r){tl.push('-');t++;continue;}
+      if(r.started===-1)r.started=t;tl.push(r.id);r.remaining--;r.used++;t++;
+      ps.forEach(p=>{if(p.arrival===t&&!p.added){qs[2].push(p);p.added=true;}});
+      if(r.remaining===0){r.finished=t;}
+      else if(r.used>=allot[ra]&&ra>0){r.queue=ra-1;r.used=0;qs[ra-1].push(r);}
+      else if(r.used>=allot[ra]){r.used=0;qs[0].push(r);}
+      else{qs[ra].push(r);}
+    }
+  }
+  return {timeline:tl,ps};
+}
+function render(){
+  const {timeline,ps}=simulate(currentAlgo);
+  const colors={A:'#7ab7ff',B:'#ffb86b',C:'#a5e3a3',D:'#ff8585','-':'#262936'};
+  const rows=ps.map(p=>{
+    const cells=timeline.map((c,i)=>`<div class="gantt-cell" style="background:${colors[c]||'#333'}" title="t=${i}">${c===p.id?p.id:''}</div>`).join('');
+    return `<div class="gantt-row"><div class="label">${p.id} (도착=${p.arrival},실행=${p.runtime})</div><div class="cells">${cells}</div></div>`;
+  }).join('');
+  let rs=0,ts=0;ps.forEach(p=>{if(p.started>=0)rs+=p.started-p.arrival;if(p.finished>=0)ts+=p.finished-p.arrival;});
+  const n=ps.length;
+  document.getElementById('sched-output').innerHTML=`
+    <div class="metric">평균 Response time: <span>${(rs/n).toFixed(2)}</span></div>
+    <div class="metric">평균 Turnaround: <span>${(ts/n).toFixed(2)}</span></div>
+    <div class="gantt" style="margin-top:12px">${rows}</div>
+    <div style="margin-top:8px;font-size:12px;color:var(--muted)">시간: 0 ~ ${timeline.length}, '-' = idle</div>
+  `;
+  document.querySelectorAll('.sched-btn').forEach(b=>b.classList.toggle('active',b.dataset.algo===currentAlgo));
+}
+function setAlgo(a){currentAlgo=a;render();}
+window.addEventListener('DOMContentLoaded',()=>{if(document.getElementById('sched-output'))render();});
+</script>
+</body></html>

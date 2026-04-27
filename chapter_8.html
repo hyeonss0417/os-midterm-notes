@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ch8: 페이징 | OS 학습노트</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
+  letter-spacing:-0.01em;
+}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+/* Header */
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;max-width:1024px}
+header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
+header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+
+/* TOC */
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
+  font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
+.toc a:hover{background:var(--panel);color:var(--text)}
+.toc a.home{margin-right:auto;color:var(--accent)}
+
+/* Sections */
+section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
+section h2{
+  font-size:22px;margin-bottom:18px;color:var(--accent);
+  display:flex;align-items:center;gap:12px;font-weight:700;
+  padding-bottom:14px;border-bottom:1px solid var(--border);
+}
+section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
+  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
+section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
+  padding-left:12px;border-left:3px solid var(--accent-2)}
+section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+
+p{margin:10px 0;color:var(--text-2)}
+section p{font-size:15px;line-height:1.8}
+section strong{color:var(--text);font-weight:600}
+section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+
+ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
+li{margin:6px 0;line-height:1.75}
+
+/* Code */
+code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
+  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
+pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
+pre code{background:none;padding:0;color:var(--code-text)}
+
+/* Summary box (top of each chapter) */
+.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
+  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
+.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
+.summary-box ul{margin-left:20px}
+.summary-box li{margin:8px 0;color:var(--text)}
+.summary-box li strong{color:var(--green)}
+
+/* Lecture quote box - what the professor said */
+.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
+.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+.lecture .speaker::before{content:"🎙 "}
+
+/* PDF supplement box */
+.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
+  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
+.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
+.pdf-supp .label::before{content:"📘 "}
+
+/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
+.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
+.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
+
+/* Q&A from class */
+.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:12px 0;font-size:14.5px}
+.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
+.qa .label::before{content:"❓ "}
+.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
+.qa .a{color:var(--text-2)}
+
+/* Self-check */
+.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
+  border-radius:10px;padding:14px 18px;margin:10px 0}
+.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
+.self-check details summary:hover{color:#bff5be}
+.self-check details[open] summary{margin-bottom:10px}
+.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
+
+/* Exam point */
+.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
+  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
+.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
+.exam-point .label::before{content:"🎯 "}
+
+/* Tables */
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
+th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
+th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
+tr:last-child td{border-bottom:none}
+td:first-child{color:var(--accent-2);font-weight:500}
+
+/* ASCII Diagram */
+.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
+  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
+  overflow-x:auto;line-height:1.55;margin:14px 0}
+
+/* Interactive box */
+.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
+.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
+.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
+.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
+.controls button:hover{border-color:var(--accent);color:var(--accent)}
+.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
+.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
+.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
+
+/* Scheduler Gantt chart */
+.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
+.gantt-row{display:flex;align-items:center;gap:6px}
+.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
+.gantt-row .cells{display:flex;flex:1;gap:1px}
+.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
+
+/* Process state diagram */
+.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
+  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
+.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
+
+/* TLB */
+.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
+
+/* Page table calc inputs */
+input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
+label{font-size:14px;color:var(--text-2)}
+
+/* Navigation */
+nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
+nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.prev-next .right{text-align:right}
+
+/* Index page styles */
+.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
+.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
+.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
+.intro p+p{margin-top:8px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
+.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
+.chap-icon{font-size:30px;margin-bottom:12px}
+.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
+.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
+.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
+.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
+.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
+.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
+
+/* Reading flow */
+.flow{padding-left:0}
+.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
+.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
+</style>
+</head><body>
+<header><div class="wrap">
+  <h1>📑 페이징 <span class="num">Chapter 8</span></h1>
+  <div class="subtitle">Paging</div>
+  <div><span class="chip">CSI3101</span><span class="chip">정진규 교수</span><span class="chip">강의 녹음 + 강의안 통합 노트</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#summary">핵심 요약</a><a href="#lecture">강의 내용</a><a href="#exam">시험 포인트</a><a href="#self">자가진단</a>
+</div></div>
+
+<div class="wrap">
+<div class="summary-box" id="summary"><h2>📌 한 줄 핵심 요약</h2>
+<ul>
+<li><strong>Paging = 표준.</strong> 현재 컴퓨터들이 사실상 표준으로 사용. Virtual Address Space와 Physical Memory를 모두 동일 크기 page/frame으로 분할 (보통 4KB).</li>
+<li><strong>주소 변환:</strong> VA = ⟨VPN, Offset⟩. VPN을 page table 인덱스로 사용 → PFN 얻음. PA = ⟨PFN, Offset⟩. <em>Offset 비트수 = log2(page size)</em>.</li>
+<li><strong>Segmentation vs Paging 핵심 차이:</strong> Segment는 가변 크기, Page는 고정 크기. → Paging은 <em>External fragmentation 없음</em> (대신 internal frag 발생).</li>
+<li><strong>Page Table은 너무 큼.</strong> 32-bit + 4KB page + 4B PTE → 4MB/process. 1024 프로세스면 4GB. 메모리에 저장하고 PTBR(=CR3 in x86, satp in RISC-V)이 시작 주소를 가리킴.</li>
+<li><strong>PTE 구조:</strong> PFN(20-bit) + Present/Valid + R/W + U/S(user/supervisor) + Accessed + Dirty + Cache control bits.</li>
+<li><strong>Demand Paging:</strong> 메모리를 disk의 cache로 사용. 필요할 때만 page를 메모리에 올림. Eviction 시 dirty page만 disk에 write back. → I/O 적음, 메모리 적게, 응답 빠름, 더 많은 프로세스.</li>
+<li><strong>Page Fault 3종:</strong> (1) Major — 디스크에 있음, I/O 필요. (2) Minor — disk I/O 없이 처리 (lazy alloc, prefetched). (3) Invalid — segmentation violation.</li>
+<li><strong>Page Fault 처리 흐름:</strong> 메모리 참조 → trap → OS가 backing store에서 page 위치 확인 → free frame에 page load → PTE 업데이트 → instruction restart.</li>
+<li><strong>Advanced Tricks:</strong> Shared Memory (같은 PFN을 여러 PTE에서 가리킴), Copy-on-Write (fork에서 핵심), Memory-mapped File.</li>
+<li><strong>Paging의 두 가지 큰 단점:</strong> (1) 매 메모리 접근에 1번 더 메모리 갔다 옴 (PTE 읽기) → 성능 2배 느림 → TLB 필요 (Ch 9). (2) Page table 크기 자체가 큼 → Multi-level page table 필요 (Ch 9).</li>
+</ul>
+</div>
+<section id="lecture"><h2><span class="icon">🎙</span>강의 내용</h2>
+<h3>1. 도입 — Paging이란?</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>페이징은 한 대의 컴퓨터들이 사실상 표준으로 사용하는 virtual memory 방식입니다. 이 Virtual Address Space를 페이지 단위로 고정된 크기의 페이지 단위로 나누고, 각 실제 사용하는 장력에 대해서 이렇게 physical page frame을 할당합니다. 그리고 그 연결을 관리합니다.</div>
+<p>핵심 차이 (Segmentation vs Paging):</p>
+<table>
+<tr><th></th><th>Segmentation</th><th>Paging</th></tr>
+<tr><td>크기</td><td>가변 (logical 단위)</td><td>고정 (보통 4KB)</td></tr>
+<tr><td>External Fragmentation</td><td>발생</td><td><strong>없음</strong></td></tr>
+<tr><td>Internal Fragmentation</td><td>가능</td><td>마지막 page에 일부 발생</td></tr>
+</table>
+<h3>2. 주소 변환 — VPN/PFN/Offset ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Virtual Address를 2개의 필드로 나눠요. Virtual Page Number, Virtual Offset. Virtual Page Number는 page table을 이용해서 Physical Frame Number로 변경이 되고, Offset은 그대로 와서 Offset이 됩니다. 그래서 PFN과 Offset을 합쳐서 Physical Address가 되는 거죠.</div>
+<div class="diagram">        Virtual Address (32-bit, 4KB page)
+        ┌────────────────┬────────────────┐
+        │   VPN (20)     │  Offset (12)   │
+        └────────┬───────┴────────┬───────┘
+                 │                │
+                 ▼ index          │
+           ┌───────────┐          │
+   PTBR ──→│ Page Table│          │
+           ├───────────┤          │
+           │ entry VPN ─┼─→ PFN   │
+           │ ...       │          │
+           └───────────┘          │
+                 ▼                ▼
+        ┌────────────────┬────────────────┐
+        │   PFN (20)     │  Offset (12)   │  Physical Address
+        └────────────────┴────────────────┘</div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. 교실 비유 — 3학년 1반 35번이 VA, 그 학생이 학교 건물 어디에 있느냐가 PA?</div><div class="a"><strong>A.</strong> 맞아요. ‘반 안의 35번’이라는 위치는 안 변함 (offset). 단지 ‘3학년 1반’이라는 가상의 반이 학교 건물 어느 교실에 배치되느냐는 page table이 결정. 매년 달라질 수 있죠 (= page table에 해주는 것).</div></div>
+<h4>크기 계산 예시 (32-bit, 4KB page, 4B PTE)</h4>
+<p>Offset bit 수 = log2(4KB) = log2(4096) = <strong>12 bit</strong>.</p>
+<p>VPN bit 수 = 32 - 12 = <strong>20 bit</strong>.</p>
+<p>총 PTE 수 = 2^20 = <strong>1M PTEs</strong>.</p>
+<p>Page table 크기 = 2^20 × 4 byte = <strong>4 MB per process</strong>.</p>
+<div class="lecture"><span class="speaker">정진규 교수님</span>1024 processes면 page table 총량은? 4GB. 너무 크죠? 이게 paging의 문제 1번.</div>
+<div class="qa"><span class="label">학생 질문</span><div class="q">Q. Virtual address가 32-bit이면 4GB. 내 머신의 physical memory는 16GB. VPN이 PFN보다 큰 게 정상인가?</div><div class="a"><strong>A.</strong> Address space는 똑같이 32-bit 4GB이지만 physical memory는 다를 수 있어요. 보통 |VPN| ≥ |PFN| (가상 공간이 물리보다 클 수 있음). 64-bit + 16GB physical 같은 시스템이 일반적.</div></div>
+<h3>3. Page Table 위치와 Context Switch</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Page table을 어디다 저장할까요? 너무 커서 register에 못 넣고, cache 메모리도 안 돼요. 그래서 메모리에 저장합니다. CPU 내부의 MMU에는 page table의 시작 주소만 register로 저장 — 우리가 PTBR이라고 부르는.</div>
+<table>
+<tr><th>아키텍처</th><th>PTBR register 이름</th></tr>
+<tr><td>x86</td><td><code>CR3</code></td></tr>
+<tr><td>RISC-V</td><td><code>satp</code></td></tr>
+</table>
+<p>Context switch 시: PTBR 값을 새 프로세스의 page table 시작 주소로 변경. 이전 프로세스의 PTBR 값은 PCB에 저장.</p>
+<h3>4. Page-level Protection</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Virtual memory가 protection을 제공해 줘야 합니다. 모든 memory 접근은 virtual memory로 이루어져요. 페이지 탭을 누가 관리할까요? Kernel. 모든 프로세스를 각자 page table을 갖도록 만들어서 — page table 관리는 OS가 함으로써 protection을 이루어야 해요. PTBR 업데이트는 OS만 수행 가능 (privileged).</div>
+<p>Per-process page table → 다른 프로세스 메모리 접근 불가.</p>
+<p>Page-level protection bits — Valid bit + R/W + Execute-only 등.</p>
+<h3>5. PTE (Page Table Entry) 구조 ★</h3>
+<p>x86 32-bit PTE 구조:</p>
+<div class="diagram">   31                                                    11 10 9 8 7 6 5 4 3 2 1 0
+   ┌──────────────────────────────────────────────────────┬──┬──┬─┬─┬─┬─┬─┬─┬─┬─┐
+   │             PFN (20 bit)                             │  │  │ │ │ │ │ │ │ │ │
+   └──────────────────────────────────────────────────────┴──┴──┴─┴─┴─┴─┴─┴─┴─┴─┘
+                                                          PWT PCD G PAT D A U/S R/W P</div>
+<table>
+<tr><th>비트</th><th>의미</th></tr>
+<tr><td><strong>PFN</strong> (20-bit)</td><td>Physical Frame Number</td></tr>
+<tr><td><strong>P</strong> (Present/Valid)</td><td>이 page가 메모리에 있는가</td></tr>
+<tr><td><strong>R/W</strong></td><td>Read/Write 권한</td></tr>
+<tr><td><strong>U/S</strong> (User/Supervisor)</td><td>U=user mode 가능, S=kernel mode 전용</td></tr>
+<tr><td><strong>A</strong> (Accessed)</td><td>최근 접근 여부 (read/write)</td></tr>
+<tr><td><strong>D</strong> (Dirty)</td><td>수정 여부</td></tr>
+<tr><td>PWT/PCD/PAT/G</td><td>Cache 정책</td></tr>
+</table>
+<h3>6. Demand Paging ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Demand paging이라는 거예요. Demand 무슨 뜻이죠? 요구가 있을 때 paging한다. 결과적으로 이 기법은 OS가 메인 메모리를 disk의 cache 용도로 쓰는 거예요. 메모리보다 disk가 크죠. 메모리는 disk를 다 닿을 수는 없어요. 그게 아니라 필요할 때, 요구가 있을 때 필요한 만큼만 메모리에 적재하는 — 그것이 demand paging입니다.</div>
+<p>Eviction:</p>
+<ul><li>사용 안 되는 page는 메인 메모리에서 디스크로 evict됨</li><li>Dirty page만 disk에 write back, 나머지는 그냥 버림</li><li>이 모든 movement는 프로세스에 transparent</li></ul>
+<p>Demand paging의 효과:</p>
+<ul class="flow"><li>I/O 적음 — 안 쓰는 건 안 가져옴</li><li>메모리 적게 사용</li><li>응답 빠름 (시작 시 모든 page를 디스크에서 안 읽음)</li><li>더 많은 프로세스를 메모리에 동시 수용</li></ul>
+<h4>Locality가 demand paging을 가능하게 함</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>여러분의 프로그램을 코드를 이렇게 이직 동료에 보면 — 프로그램이 시작할 때 필요한 부분, 메인 돌면 더 필요한 부분, 나중에 돌면 더 필요한 부분, 그리고 부분을 지을 수 있는 부분. 그러면 메인이 돌고 있을 때는 시작할 때 필요한 부분이나 끝날 때 필요한 부분이 당장 필요한가요? 필요 없죠. 그러니까 얘네들 디스크에서 로딩하는 경우가 없습니다.</div>
+<h3>7. Page Fault ★</h3>
+<div class="lecture"><span class="speaker">정진규 교수님</span>CPU가 어떤 Virtual Address에 접근하는데 그곳의 PTE의 valid flag가 세팅되어 있지 않으면 — 이 exception을 raise합니다. 이걸 page fault라고 합니다.</div>
+<h4>3가지 Page Fault 종류 ★</h4>
+<table>
+<tr><th>종류</th><th>발생 상황</th><th>처리</th></tr>
+<tr><td><strong>Major page fault</strong></td><td>Valid PTE이지만 메모리에 없음 (디스크에 있음)</td><td>Disk I/O로 가져옴 → PTE 업데이트</td></tr>
+<tr><td><strong>Minor page fault</strong></td><td>Disk I/O 없이 해결 가능. Lazy alloc (stack/heap 첫 접근), prefetched page 등</td><td>메모리만 할당 + 0으로 초기화</td></tr>
+<tr><td><strong>Invalid page fault</strong></td><td>사용 중이 아닌 page 접근 (segmentation violation)</td><td>SIGSEGV → 프로세스 종료</td></tr>
+</table>
+<h4>Page Fault 처리 흐름</h4>
+<div class="diagram">   ① 메모리 참조 (load M, t0)
+        ↓
+   ② Trap (page fault exception)
+        ↓
+   ③ OS가 backing store에서 page 위치 확인
+        ↓
+   ④ Free frame에 page 가져옴 (disk read - major)
+        ↓
+   ⑤ PTE 업데이트 (PFN 채우고 valid bit set)
+        ↓
+   ⑥ 명령어 재실행 (instruction restart)
+        → 이번엔 valid → 정상 실행</div>
+<h3>8. Paging Pros & Cons</h3>
+<h4>Pros</h4>
+<ul class="flow"><li><strong>External fragmentation 없음</strong> — 모든 page가 같은 크기</li><li>빠른 할당/해제 (free list 또는 bitmap만)</li><li>Page-out 쉬움 (page size = disk block의 배수)</li><li>Page 단위로 protection/sharing 쉬움</li></ul>
+<h4>Cons (이게 다음 챕터의 동기)</h4>
+<ol class="flow"><li><strong>매 메모리 접근에 메모리 1번 더 갔다 옴 (PTE 읽기)</strong> → 성능 2배 느림 → <em>TLB가 해결 (Ch 9)</em></li><li><strong>Page table 자체가 큼</strong> (32-bit, 4KB page → 4MB per process) → <em>Multi-level page table이 해결 (Ch 9)</em></li><li>Internal fragmentation (마지막 page 일부만 사용)</li></ol>
+<h3>9. Advanced VM Tricks</h3>
+<h4>Shared Memory</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Shared memory가 무슨 뜻인지 알죠? 프로세스 사이에서 공유하는 메모리. 그냥 그 공유하는 메모리에다가 프로세스 1번을 write하면 그걸 공유하는 프로세스 기존의 값이 바로 메모리에 들어가게 됩니다.</div>
+<p>구현: 두 프로세스의 PTE에서 같은 PFN을 가리키게 함. 각 PTE는 다른 protection 가능. PTE의 invalidation 시 둘 다 업데이트 필요.</p>
+<h4>Copy-on-Write (CoW) ★</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>Copy-on-Write — 라이트가 생겼을 때 카피한다. 그 전에 share하고 있는 거에요. 여러분들 fork 알죠? fork가 생기면 child와 parent가 동일한 메모리 콘텐츠를 갖다. 모마인덱스는 둘이 서로 페이지를 갖는 건 다른 방법이지만 그렇게 하면 메모리가 아까우니까 — 동일한 내용이니까 당장 서로 share하고 있다가 — 그중에 누군가가 write를 하는 그때 볼 page만 카피합니다.</div>
+<div class="diagram">  Before write (fork 직후):
+                       Page Table       Page Frame
+   Parent PT[i] ──────→ PFN x ─────┬───→ Frame x (RO)
+   Child  PT[i] ──────→ PFN x ─────┘     (둘 다 Read-Only로 마킹)
+
+  After child writes (page fault 발생):
+                                          ┌─→ Frame x (Parent 그대로)
+   Parent PT[i] ──────→ PFN x ────────────┘
+   Child  PT[i] ──────→ PFN y ───────────────→ Frame y (새로 copy)</div>
+<p>동작:</p>
+<ol><li>fork() 시 자식이 부모 page를 share. 둘 다 RO로 mark.</li><li>Read 접근은 정상 동작 (둘 다 RO)</li><li>Write 시 protection fault → OS가 새 page 할당, 내용 copy, PTE 업데이트, write 재실행</li></ol>
+<p>효과: fork() + exec() 패턴에서 메모리 거의 안 복사 (자식이 곧 exec하면).</p>
+<h4>Memory-Mapped File</h4>
+<div class="lecture"><span class="speaker">정진규 교수님</span>mmap을 통해서 파일을 mapping이라고 이야기했던 파트가 — 파트는 파일 데이터를 share하고 있다가 나중에 write가 생기면 이제는 카피라이트로 넘어가요.</div>
+<p>동작:</p>
+<ol><li>mmap의 file mapping 영역의 page들은 처음엔 invalid</li><li>접근 시 page fault → OS가 file에서 page 데이터 읽음</li><li>이후 같은 page 접근은 메모리 read</li></ol>
+<p>Shared mode: write가 file에 write back. Private mode: CoW (file 미변경).</p>
+<h4>File I/O 비교 — read() vs fread() vs mmap()</h4>
+<div class="diagram">  Method 1: open + read           Method 2: fopen + fgets        Method 3: open + mmap
+   ┌─────────┐                    ┌─────────┐                    ┌─────────┐
+   │  buf    │←─memcpy─┐          │  buf    │←─memcpy─┐          │   *p    │←─direct
+   └─────────┘         │          └─────────┘         │          └─────────┘   access
+                       │                              │
+   ─ user/kernel ──────│─────     ─ libc ─────────────│─────     ─ user/kernel ─
+                       │          ┌─────────┐         │
+                       │          │buf(libc)│←memcpy──┘                       page
+                       │          └─────────┘                                  │
+                       │           │ kernel buffer ─memcpy←┐                  ▼
+                  OS buffer←─disk  │                       │            page table
+                                   OS buffer ←─disk        OS buffer
+                                                            ↑
+                                                          file</div>
+</section>
+<section id="self"><h2><span class="icon">🧠</span>자가진단</h2>
+<div class="self-check"><details><summary>Paging의 가장 큰 장점과 가장 큰 단점은?</summary><div>장점: External fragmentation 없음 (모든 page가 같은 크기). 단점: Internal frag (마지막 page 일부) + 매 접근에 메모리 1번 더 (PTE 읽기) → 성능 2배 느림.</div></details></div>
+<div class="self-check"><details><summary>32-bit + 4KB page + 4B PTE 시 page table 크기는?</summary><div>VPN bits = 32 - 12(offset) = 20 → 2^20 = 1M PTEs × 4B = 4 MB per process.</div></details></div>
+<div class="self-check"><details><summary>Context switch 시 page table 관련 어떤 일이?</summary><div>PTBR(CR3 in x86, satp in RISC-V) 값을 새 프로세스의 page table 시작 주소로 변경. 이전 PTBR 값은 PCB에 저장.</div></details></div>
+<div class="self-check"><details><summary>PTE의 P, R/W, U/S, A, D 비트 의미는?</summary><div>P = Present (메모리에 있는가). R/W = Read/Write 권한. U/S = User/Supervisor. A = Accessed (최근 접근). D = Dirty (수정됨).</div></details></div>
+<div class="self-check"><details><summary>Page fault 3가지 종류와 처리는?</summary><div>Major: Valid PTE이지만 메모리에 없음 → disk I/O. Minor: disk I/O 없이 처리 (lazy alloc, prefetched). Invalid: 미할당 page 접근 → SIGSEGV.</div></details></div>
+<div class="self-check"><details><summary>Demand paging이 가능한 이유는?</summary><div>Locality. 프로그램은 시작/메인/끝 부분을 동시에 다 안 씀. 현재 working set만 메모리에 있으면 충분.</div></details></div>
+<div class="self-check"><details><summary>Copy-on-Write가 fork()에 어떻게 도움?</summary><div>Naive fork()는 부모 주소공간 전체 복사 → 비싸다. CoW: 부모 page를 share + RO mark → write 시점에만 copy. 자식이 곧 exec()하면 거의 무료.</div></details></div>
+<div class="self-check"><details><summary>Memory-mapped file의 MAP_SHARED와 MAP_PRIVATE 차이?</summary><div>MAP_SHARED: write가 file에 write back, 다른 매핑 프로세스에 보임. MAP_PRIVATE: CoW. write 시 OS가 private copy, file 미변경, 다른 프로세스에 안 보임 (Q13).</div></details></div>
+</section>
+<section id="exam"><h2><span class="icon">🎯</span>시험 포인트</h2>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q13:</strong> Memory-mapped file with private mapping → 변경은 다른 프로세스에 안 보임 (CoW). 정답: No.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q26 (38-bit VA, 2KB page):</strong> Physical 최대? PFN이 26-bit면 2KB × 2^26 = 2^27 B = <strong>128 MB</strong>.</div>
+<div class="exam-point"><span class="label">시험 포인트</span><strong>Q27 (Linear page table 크기):</strong> 2^27 × 4B = <strong>512 MB</strong>.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>PTE bit 의미 정확히 외우기 — 특히 P(Present), A(Accessed), D(Dirty).</div>
+<div class="exam-point"><span class="label">시험 포인트</span>Page fault 3종 분류 — Major/Minor/Invalid.</div>
+<div class="exam-point"><span class="label">시험 포인트</span>CoW 동작 흐름 + fork+exec 효율성.</div>
+</section>
+
+<nav class="prev-next"><a href="chapter_7.html"><span class="nav-label">← 이전</span>🗺️ Ch7: 주소 변환 (정적/동적·Base+Bound·Segmentation)</a><a href="chapter_9.html" class="right"><span class="nav-label">다음 →</span>🚀 Ch9: 고급 페이지 테이블 · TLB</a></nav>
+</div>
+
+<script></script>
+</body></html>
