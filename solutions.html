@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>📝 xv6 Past Midterm — 매우 상세한 풀이 | OS</title>
+<style>
+:root{
+  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
+  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
+  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
+  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
+  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
+  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
+  --code:#1a1f29;--code-text:#ffe9b6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo',sans-serif;background:var(--bg);color:var(--text);line-height:1.7;font-size:15px;letter-spacing:-0.01em}
+.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+
+header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px;border-bottom:1px solid var(--border)}
+header .wrap{padding:0;text-align:center}
+header h1{font-size:30px;letter-spacing:-0.5px;margin-bottom:8px;font-weight:700}
+header .subtitle{color:var(--muted);font-size:14px;margin-bottom:8px}
+.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 12px;font-size:12px;color:var(--text-2);margin:0 4px}
+
+.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;font-size:13px;overflow-x:auto;white-space:nowrap}
+.toc .wrap{padding:0;display:flex;gap:6px;align-items:center;flex-wrap:nowrap}
+.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block}
+.toc a:hover{background:var(--panel);color:var(--accent)}
+.toc a.home{color:var(--accent);font-weight:600;margin-right:auto}
+.toc .qrange{padding:4px 10px;background:var(--panel-2);border-radius:6px;font-size:12px;color:var(--accent)}
+
+.q-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:24px 28px;margin:18px 0;break-inside:avoid;scroll-margin-top:60px}
+.q-card .q-header{display:flex;align-items:baseline;gap:10px;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)}
+.q-card .q-num{background:var(--accent);color:#000;padding:4px 12px;border-radius:6px;font-size:14px;font-weight:700;font-family:'JetBrains Mono',monospace}
+.q-card .q-num.long{background:var(--accent-2)}
+.q-card .q-title{font-size:14px;color:var(--muted);font-weight:500}
+.q-card .q-points{margin-left:auto;font-size:11px;color:var(--muted);background:var(--code);padding:2px 8px;border-radius:4px}
+.q-card h3{font-size:15px;color:var(--accent-2);font-weight:700;margin:18px 0 8px;padding-left:10px;border-left:3px solid var(--accent-2)}
+
+.q-statement{background:var(--code);border:1px solid var(--border);border-radius:8px;padding:14px 18px;margin:8px 0 16px;color:var(--text);font-size:14.5px;line-height:1.7}
+.q-statement code,.q-statement .code-block{background:#0a0d14;padding:1px 6px;border-radius:4px;font-family:'JetBrains Mono','SF Mono',monospace;font-size:13.5px;color:var(--code-text)}
+.q-statement .code-block{display:block;padding:10px 14px;margin:8px 0;white-space:pre;overflow-x:auto;line-height:1.6}
+
+.answer-box{background:linear-gradient(135deg,rgba(165,227,163,0.10),rgba(122,183,255,0.05));border:1px solid var(--green);border-radius:8px;padding:12px 16px;margin:12px 0;font-size:15px}
+.answer-box .label{display:block;color:var(--green);font-weight:700;font-size:12px;letter-spacing:1px;margin-bottom:6px;text-transform:uppercase}
+.answer-box .label::before{content:"✓ "}
+.answer-box .answer{color:var(--text);font-weight:600;font-size:16px}
+.answer-box .answer code{background:var(--code);padding:2px 8px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:14px;color:var(--code-text)}
+
+.solution{margin:14px 0;color:var(--text-2);font-size:14.5px;line-height:1.8}
+.solution p{margin:8px 0}
+.solution strong{color:var(--text);font-weight:600}
+.solution em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+.solution code{background:var(--code);color:var(--code-text);padding:1px 6px;border-radius:4px;font-family:'JetBrains Mono',monospace;font-size:13.5px}
+.solution ul,.solution ol{margin:6px 0 6px 20px;padding-left:8px}
+.solution li{margin:4px 0}
+
+.step{background:var(--panel-2);border-left:3px solid var(--accent);padding:10px 14px;margin:8px 0;border-radius:0 6px 6px 0;font-size:14px}
+.step .step-label{color:var(--accent);font-weight:700;font-size:12px;letter-spacing:0.5px;margin-bottom:4px;display:block}
+
+.formula-box{background:#0a0d14;border:1px solid var(--accent-2);border-radius:6px;padding:12px 16px;margin:10px 0;font-family:'JetBrains Mono','Menlo',monospace;font-size:13px;color:var(--code-text);white-space:pre;overflow-x:auto;line-height:1.7}
+
+.warn{background:var(--red-soft);border-left:3px solid var(--red);padding:8px 14px;margin:10px 0;border-radius:0 6px 6px 0;font-size:14px;color:var(--text-2)}
+.warn::before{content:"⚠ ";color:var(--red);font-weight:700}
+.tip{background:var(--green-soft);border-left:3px solid var(--green);padding:8px 14px;margin:10px 0;border-radius:0 6px 6px 0;font-size:14px;color:var(--text-2)}
+.tip::before{content:"💡 ";font-weight:700}
+.note{background:var(--accent-soft);border-left:3px solid var(--accent);padding:8px 14px;margin:10px 0;border-radius:0 6px 6px 0;font-size:14px;color:var(--text-2)}
+.note::before{content:"📌 ";font-weight:700}
+
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13.5px;background:var(--panel-2);border-radius:6px;overflow:hidden}
+th{background:var(--code);color:var(--accent);font-weight:600;padding:8px 12px;text-align:left;font-size:12px;letter-spacing:0.5px;text-transform:uppercase}
+td{padding:8px 12px;border-bottom:1px solid var(--border);color:var(--text-2)}
+tr:last-child td{border:none}
+
+.gantt-table{font-family:'JetBrains Mono',monospace;font-size:12.5px;text-align:center}
+.gantt-table th{text-align:center;padding:6px}
+.gantt-table td{text-align:center;padding:6px;font-weight:600}
+.gantt-table .header td{background:var(--code);color:var(--accent);font-weight:600;font-size:11px}
+.gantt-table .a-cell{background:rgba(122,183,255,0.3);color:var(--text)}
+.gantt-table .b-cell{background:rgba(255,184,107,0.3);color:var(--text)}
+.gantt-table .c-cell{background:rgba(165,227,163,0.3);color:var(--text)}
+.gantt-table .d-cell{background:rgba(255,133,133,0.3);color:var(--text)}
+.gantt-table .empty{background:var(--panel-2);color:var(--muted)}
+.gantt-table .boost{background:#ffb86b;color:#000;font-weight:700}
+
+.section-divider{margin:32px 0 20px;padding:14px 20px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#000;border-radius:10px;font-size:18px;font-weight:700;letter-spacing:-0.3px}
+
+nav.bottom{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
+nav.bottom a{flex:1;padding:14px 18px;background:var(--panel);border:1px solid var(--border);border-radius:8px;text-decoration:none;color:var(--text);transition:all .2s}
+nav.bottom a:hover{border-color:var(--accent)}
+nav.bottom .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
+nav.bottom .right{text-align:right}
+</style>
+</head><body>
+
+<header><div class="wrap">
+  <h1>📝 xv6 Past Midterm — 매우 상세한 풀이</h1>
+  <div class="subtitle">38문항 단계별 풀이 + 왜 그런지 + 함정 해설</div>
+  <div><span class="chip">CSI3101</span><span class="chip">기출 풀이 완전판</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <span class="qrange">Part 1</span>
+  <a href="#q1">Q1</a><a href="#q2">Q2</a><a href="#q3">Q3</a><a href="#q4">Q4</a><a href="#q5">Q5</a>
+  <a href="#q6">Q6</a><a href="#q7">Q7</a><a href="#q8">Q8</a><a href="#q9">Q9</a><a href="#q10">Q10</a>
+  <a href="#q11">Q11</a><a href="#q12">Q12</a><a href="#q13">Q13</a><a href="#q14">Q14</a>
+  <span class="qrange">Part 2</span>
+  <a href="#q15">Q15-17</a><a href="#q18">Q18</a><a href="#q19">Q19</a>
+  <a href="#q20">Q20</a><a href="#q21">Q21</a><a href="#q22">Q22</a>
+  <span class="qrange">Part 3</span>
+  <a href="#q23">Q23</a><a href="#q24">Q24</a><a href="#q25">Q25</a>
+  <span class="qrange">Part 4</span>
+  <a href="#q26">Q26</a><a href="#q27">Q27</a><a href="#q28">Q28</a><a href="#q29">Q29</a><a href="#q30">Q30</a>
+  <span class="qrange">Part 5</span>
+  <a href="#q31">Q31</a><a href="#q32">Q32</a>
+  <span class="qrange">Part 6</span>
+  <a href="#q33">Q33</a><a href="#q34">Q34</a><a href="#q35">Q35</a><a href="#q36">Q36</a><a href="#q37">Q37</a><a href="#q38">Q38</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="section-divider">📖 Part 1: O/X 문제 (Q1-Q14) · 각 ±4점</div>
+
+<div class="q-card" id="q1">
+  <div class="q-header">
+    <span class="q-num">Q1</span>
+    <span class="q-title">xv6 trap.c — timer interrupt + yield()</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><code class="code-block">// Force process to give up CPU on clock tick.
+// If interrupts were on while locks held, would need to check nlock.
+if(myproc() && myproc()->state == RUNNING &&
+     tf->trapno == T_IRQ0+IRQ_TIMER)
+   yield();</code>
+<p style="margin-top:8px"><strong>설명:</strong> 이 코드는 interrupt handler의 일부로 timer interrupt를 처리한다. <code>yield()</code>를 호출하여 time sharing을 구현한다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--green)">Yes ✓</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">코드 한 줄씩 해석</span><code>myproc()</code> = 현재 CPU에서 실행 중인 process가 있는지. <code>state == RUNNING</code> = 그 process가 실제로 실행 상태. <code>tf->trapno == T_IRQ0+IRQ_TIMER</code> = 들어온 trap이 timer interrupt인지 확인.<br>→ 이 세 조건이 만족되면 <code>yield()</code> 호출 → CPU를 양보.</div><div class="step"><span class="step-label">Time sharing이 구현되는 메커니즘</span>Timer hardware가 주기적으로 (예: 100Hz, 즉 10ms마다) interrupt 발생 → trap handler 진입 → 위 조건 만족 시 <code>yield()</code>로 강제 양보 → scheduler가 다른 RUNNABLE process 선택 → context switch.<br><br>이게 바로 <em>True multitasking (preemptive scheduling)</em>의 핵심. Cooperative multitasking과 달리 응용 프로그램의 협력 없이도 OS가 강제로 CPU를 회수.</div><div class="note">이 코드 한 줄이 'Time slice가 끝나면 강제로 다음 process로 전환'이라는 OS의 핵심 동작을 가능하게 함. xv6는 매 timer tick마다 yield하므로 time slice = 1 tick. (간단한 Round Robin)</div><div class="tip">Q1은 <strong>코드를 정확히 읽었는지</strong>를 묻는 문제. <code>state == RUNNING</code>이 빠진 다른 코드라면 응답 달라질 수 있으니 주의.</div></div>
+</div>
+<div class="q-card" id="q2">
+  <div class="q-header">
+    <span class="q-num">Q2</span>
+    <span class="q-title">usys.S — SYSCALL 매크로의 정체</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><code class="code-block">#define SYSCALL(name) \
+ .globl name; \
+ name: \
+  movl $SYS_ ## name, %eax; \
+  int $T_SYSCALL; \
+  ret</code>
+<p style="margin-top:8px"><strong>설명:</strong> 이것은 system call <em>handler</em>를 선언하는 매크로다. <code>SYSCALL(read)</code> 형태로 사용해서 해당 system call handler stub을 생성한다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">매크로 코드 분해</span><code>.globl name</code> — name이라는 심볼을 전역으로 선언 (다른 .o 파일에서 참조 가능)<br><code>name:</code> — name 함수의 시작 라벨<br><code>movl $SYS_##name, %eax</code> — 매크로 인자 name을 ‘SYS_’와 합쳐 syscall 번호를 eax에 적재 (예: <code>SYSCALL(read)</code> → <code>movl $SYS_read, %eax</code>)<br><code>int $T_SYSCALL</code> — Trap 발생 (T_SYSCALL = 64). user mode → kernel mode 전환<br><code>ret</code> — kernel에서 돌아온 후 caller(C 함수)에게 리턴</div><div class="step"><span class="step-label">이 코드는 어디서 실행되는가?</span><code>usys.S</code> 파일은 <strong>user space에 컴파일</strong>되는 파일. 사용자 프로그램과 link되어 user mode에서 실행됨. 즉 이 매크로가 만드는 함수는 <em>user-side stub</em>이지 kernel handler가 아님.</div><div class="step"><span class="step-label">실제 syscall handler는 어디?</span>Kernel side syscall handler는 <code>syscall.c</code>에 있는 <code>sys_*()</code> 함수들 (예: <code>sys_read()</code>, <code>sys_write()</code>). 이들은 <code>syscalls[]</code> 배열에 syscall 번호를 인덱스로 등록되어 있고, trap handler가 <code>%eax</code>의 syscall 번호로 dispatch.</div><div class="formula-box">User space (usys.S):              Kernel space (syscall.c):
+SYSCALL(read) 매크로              syscalls[] 배열
+    │ movl $SYS_read, %eax              │ syscalls[SYS_read] = sys_read
+    │ int $T_SYSCALL  ───trap──→        │
+    │                                   ▼
+    │                            sys_read() 실행
+    │                                   │
+    └───── 결과 받아서 return ←─── return</div><div class="warn">‘<em>system call handler를 선언</em>’이라고 적힌 부분이 함정. user stub vs kernel handler 구분 필수.</div><div class="tip">기억법: 파일명이 ‘<strong>u</strong>sys.S’ → ‘<strong>u</strong>ser side’. ‘sys<strong>call</strong>.c’ → kernel의 ‘call dispatcher’.</div></div>
+</div>
+<div class="q-card" id="q3">
+  <div class="q-header">
+    <span class="q-num">Q3</span>
+    <span class="q-title">swtch.S — context switch와 register 저장</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><code class="code-block"># Context switch
+#  void swtch(struct context **old, struct context *new);
+.globl swtch
+swtch:
+ movl 4(%esp), %eax
+ movl 8(%esp), %edx
+
+ # Save old callee-saved registers
+ pushl %ebp
+ pushl %ebx
+ pushl %esi
+ pushl %edi
+
+ # Switch stacks
+ movl %esp, (%eax)
+ movl %edx, %esp
+
+ # Load new callee-saved registers
+ popl %edi
+ popl %esi
+ popl %ebx
+ popl %ebp
+ ret</code>
+<p style="margin-top:8px"><strong>설명:</strong> 이 코드는 context switch를 어셈블리로 구현한다. xv6 C 코드에서 swtch()를 함수처럼 호출하면, 컴파일러가 caller-saved register의 context를 저장한다. swtch() 내부에서는 callee-saved register만 struct context에 저장한다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--green)">Yes ✓</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">C calling convention 복습</span>x86 cdecl (C 함수 호출 규약):<br>• <strong>Caller-saved</strong>: <code>eax, ecx, edx</code> — 함수 호출 <em>전에</em> 호출자가 필요하면 저장<br>• <strong>Callee-saved</strong>: <code>ebp, ebx, esi, edi</code> — 함수 내부에서 사용할 거면 함수 진입 시 저장 후 종료 시 복원</div><div class="step"><span class="step-label">swtch가 callee-saved만 저장하는 이유</span><code>swtch()</code>는 일반적인 C 함수 형태로 호출됨 (<code>swtch(&old, new)</code>). C 함수 호출 직전에 컴파일러가 caller-saved (<code>eax, ecx, edx</code>)를 자동으로 stack에 저장하는 코드를 삽입.<br><br>그래서 <code>swtch</code> 안에서는 callee-saved만 저장하면 됨. 이게 코드에서 <code>pushl %ebp/ebx/esi/edi</code> 4개만 push하는 이유.</div><div class="step"><span class="step-label">코드 흐름 trace</span>1. <code>movl 4(%esp), %eax</code>: 첫 번째 인자(&old)를 eax에<br>2. <code>movl 8(%esp), %edx</code>: 두 번째 인자(new)를 edx에<br>3. callee-saved 4개를 push → 현재 stack에 context 형태로 저장됨<br>4. <code>movl %esp, (%eax)</code>: 현재 stack pointer를 *old에 저장 (이제 *old = 현재 context의 위치)<br>5. <code>movl %edx, %esp</code>: stack pointer를 new로 변경 (이제 new context의 stack에서 동작)<br>6. callee-saved 4개를 pop → new process의 register 복원<br>7. <code>ret</code>: new process가 멈췄던 곳으로 리턴</div><div class="note">Stack pointer만 바꾸면 context switch가 끝남! 이게 swtch가 14줄밖에 안 되는 이유. <em>‘스택을 통째로 갈아끼운다’</em>가 핵심.</div><div class="tip">시험 변형: ‘swtch는 모든 register를 저장한다’ → No (callee-saved만). ‘swtch는 caller-saved만 저장한다’ → No (반대).</div></div>
+</div>
+<div class="q-card" id="q4">
+  <div class="q-header">
+    <span class="q-num">Q4</span>
+    <span class="q-title">scheduler() — 매번 처음부터 재실행하는가?</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><code class="code-block">void scheduler(void)
+{
+  struct proc *p;
+  struct cpu *c = mycpu();
+  c->proc = 0;
+
+  for(;;){
+    sti();  // Enable interrupts
+    acquire(&ptable.lock);
+    for(p = ptable.proc; p < &ptable.proc[NPROC]; p++){
+      if(p->state != RUNNABLE)
+       continue;
+
+      c->proc = p;
+      switchuvm(p);
+      p->state = RUNNING;
+
+      swtch(&(c->scheduler), p->context);
+      switchkvm();
+
+      c->proc = 0;
+     }
+     release(&ptable.lock);
+   }
+}</code>
+<p style="margin-top:8px"><strong>설명:</strong> 이것은 xv6의 CPU scheduler 코드다. xv6에서 CPU scheduling이 발생할 때마다 (sched()가 호출될 때), proc->context에 현재 process의 context를 저장하고, xv6 scheduler context로 전환하고, scheduler() 함수를 처음부터 시작해서 다음 process를 선택한다. swtch()로 다음 process로 context switch한다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">실제 동작 — scheduler()는 처음부터 재실행되지 않는다</span>처음 부팅 시: <code>mpmain</code>이 <code>scheduler()</code>를 호출 → scheduler()는 <code>for(;;)</code> 무한루프로 진입.<br><br>running process가 yield하거나 timer IRQ로 sched() → swtch()로 scheduler context 복귀 시:<br><strong>swtch()의 ret 명령은 ‘이전 swtch() 호출 직후’ 위치로 리턴함</strong>. scheduler()의 첫 줄로 가지 않음.</div><div class="step"><span class="step-label">코드 trace</span>scheduler()는 무한루프 안에서 RUNNABLE process 찾고 swtch 호출. swtch에서 process로 넘어감. 그 process가 나중에 sched()→swtch()로 돌아오면 — <strong>scheduler() 안의 <code>swtch(&(c->scheduler), p->context)</code> 직후</strong>로 와서 <code>switchkvm()</code>, <code>c->proc=0</code>, 그리고 <code>for(p = ptable.proc; ...)</code> 루프의 다음 iteration으로 진행.</div><div class="formula-box">mpmain() ──→ scheduler() ──→ for(;;) ──→ for(p=...) ──┐
+                                                       │
+                                ┌──→ swtch(&sched, p->ctx) ─→ User Process
+                                │                                  │
+                                │                                  │ yield/timer
+                                │                                  ▼
+                                │                            sched() → swtch(&p->ctx, sched)
+                                │                                  │
+                                └──────── return from swtch ←──────┘
+                                          ↓
+                                    switchkvm()
+                                    c->proc = 0
+                                    (다음 iteration으로 — 처음 X)</div><div class="warn">‘scheduler() 함수를 처음부터 시작해서 다음 process를 선택’이라는 부분이 함정. <em>실제로는 무한루프 안에서 이어 실행</em>됨.</div><div class="note">이 패턴은 xv6 코드의 핵심 메커니즘. swtch()로 context를 바꾸면 ret 위치도 바뀌어서 ‘함수 중간에서 다른 함수가 실행되는 듯한’ 효과가 생김. 마치 coroutine처럼.</div></div>
+</div>
+<div class="q-card" id="q5">
+  <div class="q-header">
+    <span class="q-num">Q5</span>
+    <span class="q-title">fork() — trapframe IP와 context IP</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>xv6 kernel에서 fork()로 새 process를 만들 때, 그 process의 trap frame에 저장된 IP는 <code>trapret</code>의 주소이고, context에 저장된 IP는 <code>forkret</code>의 주소다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--green)">Yes ✓</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">자식 process가 처음 스케줄될 때의 흐름</span>1. 자식 process가 처음으로 RUNNING이 되면, scheduler가 <code>swtch()</code> 호출 → kernel context 복원<br>2. <code>swtch()</code>의 ret이 자식의 context의 IP로 점프 → <code>forkret</code> 실행<br>3. <code>forkret</code>은 ptable.lock을 release하고 return<br>4. <code>forkret</code>이 return하면 trapret으로 jump (kernel stack 구성에 따라)<br>5. <code>trapret</code>은 trap frame을 사용해 user mode로 복귀<br>6. 자식이 user mode에서 fork()의 return지점부터 실행 (return 값 = 0)</div><div class="step"><span class="step-label">왜 두 단계?</span><strong>context</strong>는 ‘kernel context switch에서 사용’되는 register 묶음. <strong>trapframe</strong>은 ‘user→kernel 진입할 때 저장된’ user register 묶음.<br><br>자식이 처음 실행될 때:<br>• Kernel에서 시작 → context 복원이 먼저 (forkret으로) → kernel 정리 작업 → trapret으로 → 마지막에 trapframe 복원 → user mode 진입</div><div class="formula-box">Kernel stack of newly forked child:
+
+  ┌──────────────────────┐ ← top
+  │ trapframe (user ctx) │   IP = trapret  ← 사용자 코드의 fork() 직후
+  ├──────────────────────┤
+  │  trapret 주소         │   ← forkret이 ret하면 여기로 점프
+  ├──────────────────────┤
+  │ context (kernel ctx) │   IP = forkret  ← swtch가 ret하면 여기로 점프
+  └──────────────────────┘ ← context pointer
+</div><div class="note">이 흐름을 알면 ‘자식이 어떻게 user mode에서 fork() return 0으로 시작하는가?’가 자연스럽게 이해됨. 모든 게 stack 위에 미리 set up되어 있어서 swtch + ret + iret만으로 자식이 사용자 모드로 진입.</div><div class="tip">xv6 commentary book의 forkret/trapret 절을 꼭 한 번 읽어볼 것. 그림으로 보면 직관적.</div></div>
+</div>
+<div class="q-card" id="q6">
+  <div class="q-header">
+    <span class="q-num">Q6</span>
+    <span class="q-title">scheduler() 호출자가 ptable.lock을 가져야 하는가?</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>xv6 kernel에서 scheduler() 함수가 호출될 때, 호출하는 함수는 ptable.lock을 보유(이미 acquire)해야 한다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">scheduler()의 호출 주체</span>scheduler()는 부팅 직후 <code>mpmain()</code>에서 한 번 호출됨. <code>mpmain()</code> 코드를 보면 ptable.lock을 acquire하지 않은 상태로 scheduler()를 호출함.</div><div class="step"><span class="step-label">ptable.lock은 scheduler() 내부에서 acquire</span>Q4의 코드를 보면:<br><code>for(;;){ sti(); <strong>acquire(&ptable.lock);</strong> for(p=...){ ... } release(&ptable.lock); }</code><br><br>scheduler() 내부의 무한루프에서 매 iteration마다 acquire/release.</div><div class="step"><span class="step-label">그럼 ‘호출자가 lock 갖는다’는 누구에 해당?</span>다른 함수, 즉 <code>sched()</code>의 경우는 다름. <code>sched()</code>를 호출하는 함수(yield, sleep, exit 등)는 반드시 ptable.lock을 가진 상태로 호출해야 함. 하지만 이건 sched()이지 scheduler()가 아님.</div><div class="warn"><strong>sched()</strong>와 <strong>scheduler()</strong>는 완전히 다른 함수! 헷갈리면 안 됨. <br>• <code>scheduler()</code>: 무한루프, RUNNABLE process 찾아 swtch. mpmain이 호출. <em>lock 가질 필요 X</em><br>• <code>sched()</code>: process가 CPU 양보할 때 호출. yield/sleep/exit이 호출. <em>lock 반드시 보유</em></div><div class="tip">이 함정은 ‘scheduler 호출자’와 ‘sched 호출자’를 의도적으로 혼동시키는 것. 두 함수의 시그니처와 호출 주체를 정확히 구분하면 풀 수 있음.</div></div>
+</div>
+<div class="q-card" id="q7">
+  <div class="q-header">
+    <span class="q-num">Q7</span>
+    <span class="q-title">DMA의 정의</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>DMA (Direct Memory Access) 사용 시, CPU가 직접 I/O 장치와 메모리 사이의 데이터 교환을 수행한다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">DMA의 핵심 아이디어</span>DMA의 ‘Direct’는 ‘<em>CPU 우회</em>’를 의미. <strong>CPU 개입 없이 직접 I/O ↔ 메모리</strong> 데이터 전송. 이것이 DMA의 존재 이유. 만약 CPU가 일일이 데이터를 옮긴다면 그건 PIO (Programmed I/O), DMA가 아님.</div><div class="step"><span class="step-label">DMA 동작 흐름</span>1. CPU가 DMA controller에게 요청: ‘디스크의 블록 X를 메모리 Y에 복사해줘’<br>2. CPU는 다른 작업을 하러 감 (자유로워짐)<br>3. DMA controller가 직접 I/O 장치 ↔ 메모리 데이터 이동 (CPU 미사용)<br>4. 완료되면 DMA controller가 CPU에 interrupt로 알림<br>5. CPU가 interrupt handler로 ‘데이터 다 왔어’ 처리</div><div class="formula-box">PIO (CPU 개입):              DMA (CPU 안 개입):
+
+   CPU                            CPU
+    │ read each byte                │ command
+    ▼                              ▼
+   I/O ──→ CPU ──→ Memory      I/O ←──DMA──→ Memory
+   (CPU가 양쪽으로 카피)        (DMA controller가 직접)
+
+   CPU 100% 사용                CPU 자유. interrupt만 받음
+</div><div class="note">DMA가 등장한 이유: 디스크/네트워크는 느린데, CPU가 그걸 기다리며 byte 단위로 카피하면 너무 비효율. ‘대신해줘’의 컨셉.</div><div class="tip">질문이 ‘CPU가 직접 수행’이라고 묻는 순간 No. DMA는 정의 자체가 ‘CPU 안 거치고’.</div></div>
+</div>
+<div class="q-card" id="q8">
+  <div class="q-header">
+    <span class="q-num">Q8</span>
+    <span class="q-title">Segmentation과 Internal Fragmentation</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Segmentation은 base+bounds 방식을 가상 주소 공간 내의 개별 segment에 적용하는 기법이다. plain base+bounds와 비교했을 때 internal fragmentation을 제거하는 데 효과적이다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--green)">Yes ✓</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Plain Base+Bound vs Segmentation 비교</span><strong>Plain Base+Bound:</strong> 한 process를 한 partition에 통째로 넣음. Address space는 [code | data | heap | (큰 빈 공간) | stack]인데 이걸 한 덩어리로 할당해야 함. → heap과 stack 사이의 ‘큰 빈 공간’이 partition에 포함되어 메모리 차지. <em>Internal fragmentation 발생!</em><br><br><strong>Segmentation:</strong> Code/Data/Heap/Stack을 각각 따로 partition. 각 segment는 자기 크기만큼만. 사이의 빈 공간은 할당 안 함.<br>→ Internal fragmentation 크게 감소.</div><div class="formula-box">Plain Base+Bound (한 덩어리):           Segmentation (조각조각):
+
+  ┌──────────┐                          ┌──────────┐
+  │   Code   │                          │   Code   │
+  ├──────────┤                          └──────────┘
+  │   Data   │
+  ├──────────┤                          ┌──────────┐
+  │   Heap   │  ↑                        │   Data   │
+  ├──────────┤                          └──────────┘
+  │          │  ← 큰 빈 공간 (낭비!)
+  │  (free)  │                          ┌──────────┐
+  │          │                          │   Heap   │
+  ├──────────┤                          └──────────┘
+  │  Stack   │  ↓
+  └──────────┘                          ┌──────────┐
+                                        │  Stack   │
+                                        └──────────┘
+  → Internal frag 큼                    → Internal frag 작음</div><div class="step"><span class="step-label">Trade-off — External fragmentation은 늘어남</span>Segment 여러 개를 따로 할당하니, 메모리에 작은 segment들 사이의 hole이 더 많이 생김. → External fragmentation은 오히려 증가 가능.<br><br>‘Internal frag 줄이는 데 효과적’이라는 진술은 맞음.</div><div class="note"><strong>Internal vs External 헷갈림 주의:</strong><br>• Internal: 할당된 영역 내부의 미사용 (Plain B+B의 큰 빈 공간이 여기 해당)<br>• External: 할당 영역 외부의 free hole (Segmentation에서 늘어남)</div><div class="tip">Segmentation의 가장 큰 장점은 ‘sparse address space 효율적 표현’. heap/stack 사이의 빈 공간을 안 쓰는 거야말로 핵심 동기.</div></div>
+</div>
+<div class="q-card" id="q9">
+  <div class="q-header">
+    <span class="q-num">Q9</span>
+    <span class="q-title">Privileged Instruction의 분류 — INT는?</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Protected (privileged) instruction은 kernel mode에서만 실행될 수 있는 명령이다. 다음 5가지가 모두 privileged instruction이다:</p>
+<ol>
+  <li>PTBR (Page Table Base Register) 값을 변경하는 명령</li>
+  <li>Segment table의 내용을 수정하는 명령</li>
+  <li>x86의 <code>INT</code> 명령</li>
+  <li>x86의 <code>IN</code> 명령</li>
+  <li>TLB의 내용을 수정하는 명령</li>
+</ol></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong> &nbsp;<span style="color:var(--muted);font-size:13px">— (3) <code>INT</code>가 privileged 아님</span></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">각 명령 분석</span><strong>(1) PTBR 변경 — Privileged ✓</strong><br>PTBR 바꾸면 다른 process의 page table 가리키게 만들 수 있음 → 메모리 보호 깨짐. user가 못 함.<br><br><strong>(2) Segment table 수정 — Privileged ✓</strong><br>Segment의 base/bound 바꾸면 다른 메모리 영역 접근 가능. 보호 메커니즘 무력화.<br><br><strong>(3) <code>INT</code> — Non-privileged ✗ (★ 함정)</strong><br><code>INT</code>는 user 코드가 trap을 일으켜 kernel로 정상 진입하는 명령. 만약 INT가 privileged면 user가 syscall 호출 자체를 못함 → OS의 system call 메커니즘 자체가 불가능.<br><br><strong>(4) <code>IN</code> — Privileged ✓</strong><br>I/O 포트에서 직접 데이터 읽음. 디스크에서 다른 사용자의 데이터 읽기 가능. 위험.<br><br><strong>(5) TLB 수정 — Privileged ✓</strong><br>TLB 마음대로 조작하면 가짜 주소 변환 가능 → 어떤 메모리든 접근. 보호 깨짐.</div><div class="note">‘<em>(2) IN 명령이 user mode에서 가능해야 syscall 가능 아닌가?</em>’ 같은 헷갈림 주의. INT는 <strong>kernel 진입 명령</strong>(software trap), IN은 <strong>I/O 포트 데이터 입력</strong> — 완전히 다름.</div><div class="step"><span class="step-label">핵심 원칙</span>‘이 명령을 user가 마음대로 쓸 수 있다면 보호가 깨지나?’를 자문해보면 됨.<br>• PTBR/segment table/TLB 변경 → 메모리 보호 깨짐 → privileged<br>• IN/OUT (I/O) → 다른 디바이스 데이터 접근 → privileged<br>• INT → kernel로 진입은 OS가 통제 (entry point만 trusted handler) → 안전 → non-privileged</div><div class="tip">‘<em>5개 중 1개만 다르다</em>’ 패턴. 함정은 INT.</div></div>
+</div>
+<div class="q-card" id="q10">
+  <div class="q-header">
+    <span class="q-num">Q10</span>
+    <span class="q-title">Starvation 가능 여부 — SJF, Priority, MLFQ(no boost)</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>CPU scheduling 기법 중 다음 셋 — Shortest Job First, Priority Scheduling, MLFQ without priority boost — 모두 starvation을 일으킬 수 있다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--green)">Yes ✓</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">각 알고리즘에서 starvation 발생 시나리오</span><strong>1. SJF (Shortest Job First)</strong><br>긴 작업이 대기 중인데 짧은 작업이 계속 들어오면 → 긴 작업은 영원히 못 실행. 왜냐하면 SJF는 항상 ‘남은 시간 가장 짧은 거’ 선택.<br><br><strong>2. Priority Scheduling</strong><br>높은 우선순위 작업이 끊임없이 들어오면 낮은 우선순위 작업은 영원히 못 실행. ‘높은 우선순위가 항상 먼저’ 규칙 때문.<br><br><strong>3. MLFQ without Priority Boost</strong><br>MLFQ는 R4(time allotment 다 쓰면 우선순위 ↓)로 long-running CPU-intensive job을 점점 낮은 큐로 보냄. Priority Boost가 없으면 한 번 낮아진 우선순위는 다시 안 올라감. Interactive job들이 계속 들어오면 long-running job은 영원히 starvation.</div><div class="step"><span class="step-label">Boost가 starvation 막는 이유</span>MLFQ의 R5 (Priority Boost): 주기 S마다 모든 작업을 최상위 큐로 끌어올림. → 낮은 큐로 떨어진 long-running job도 다시 실행 기회 얻음. <em>Starvation 방지</em>.</div><div class="step"><span class="step-label">Starvation 없는 알고리즘은?</span>• <strong>FCFS</strong>: 도착 순서, 모두 결국 차례 옴<br>• <strong>RR</strong>: time slice 단위로 회전, 모두 차례 옴<br>• <strong>MLFQ with priority boost</strong>: boost 덕분에 starvation 없음</div><div class="tip">Starvation의 원인 패턴: ‘<em>다른 작업이 계속 우선순위에서 이긴다</em>’. Aging이나 Boost로 ‘기다린 시간만큼 우선순위 ↑’ 같은 메커니즘이 있어야 막힘.</div></div>
+</div>
+<div class="q-card" id="q11">
+  <div class="q-header">
+    <span class="q-num">Q11</span>
+    <span class="q-title">Signal의 정의 — I/O→CPU? Kernel→User?</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Signal은 I/O device가 CPU에 알림을 전달하는 메커니즘이다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Signal의 진짜 정의</span>Signal은 <strong>kernel → user process</strong>로의 알림. User-level upcall의 대표적인 예시. Process한테 ‘너 어떤 이벤트 발생했어!’ 라고 알리는 메커니즘.</div><div class="step"><span class="step-label">3가지 알림 메커니즘 구분</span><table style='width:100%'><tr><th>방향</th><th>이름</th><th>예시</th></tr><tr><td>I/O 장치 → CPU</td><td><strong>Interrupt</strong></td><td>Disk I/O 완료, Timer, Keyboard</td></tr><tr><td>CPU 명령 실행 중 → CPU/OS</td><td><strong>Exception</strong></td><td>Divide-by-zero, Page fault</td></tr><tr><td>Kernel → User process</td><td><strong>Signal (Upcall)</strong></td><td>SIGINT (Ctrl+C), SIGSEGV</td></tr></table></div><div class="step"><span class="step-label">구체적 예</span>사용자가 Ctrl+C를 누르면:<br>1. Keyboard interrupt (I/O→CPU) 발생 → Kernel 진입<br>2. Kernel이 ‘아 Ctrl+C네’ 인식<br>3. Kernel이 현재 foreground process에게 <strong>SIGINT signal (kernel→user)</strong> 전달<br>4. Process의 SIGINT handler 실행 (보통 종료)<br><br>여기서 ‘keyboard interrupt’는 I/O→CPU 알림 (interrupt). ‘SIGINT’는 kernel→user 알림 (signal). 둘은 완전히 다른 메커니즘.</div><div class="warn">문제 진술이 ‘<em>I/O device가 CPU에 알림</em>’이라고 한 순간 No. 그건 interrupt의 정의.</div></div>
+</div>
+<div class="q-card" id="q12">
+  <div class="q-header">
+    <span class="q-num">Q12</span>
+    <span class="q-title">3세대에 처음 등장한 OS 기능들</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>다음 6가지가 모두 컴퓨터 3세대(1965-80, IC 시대)에 처음 등장한 OS 기능이다:</p>
+<ol>
+<li>CPU scheduling</li>
+<li>Memory management</li>
+<li>Protection</li>
+<li>Spooling</li>
+<li>Device driver</li>
+<li>File system</li>
+</ol></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">각 기능의 등장 시기</span><strong>2세대 (Batch system 시절)부터 이미 있던 것:</strong><br>• 간단한 형태의 CPU 관리 (한 번에 한 job)<br>• 간단한 메모리 관리 (OS가 메모리 일부에 상주)<br>• 간단한 보호 (OS와 user 영역 구분)<br>• Spooling — 카드 reader/printer queue (사실상 2세대 후반에 등장)<br><br><strong>3세대에 본격 등장:</strong><br>• Multi-programming → 본격적인 CPU scheduling<br>• Memory management 본격화 (multiple processes)<br>• Hardware-based protection (mode bit, MMU)<br>• Device driver — 다양한 I/O 장치 등장으로 본격화<br>• File system (Unix가 대표 예) — 3세대 후반</div><div class="step"><span class="step-label">논리</span>‘<em>모두 3세대에 처음</em>’이라는 진술이 너무 강함. 실제로는 (1)~(4)는 2세대에서 원시적 형태로 존재했음. (5) device driver, (6) file system 정도만 ‘3세대 시대에 본격적으로 등장’이라 말할 수 있음.</div><div class="note">교수님이 지적하신 핵심: ‘CPU scheduling, memory management, protection, spooling appeared earlier than the third generation.’ — 이것들의 원시적 형태는 이미 2세대에 있었고, 3세대에서 본격화되었을 뿐.</div><div class="tip">‘<em>모두</em>’, ‘<em>전부</em>’ 같은 강한 단어가 들어간 진술은 의심. 보통 1~2개는 예외 있음.</div></div>
+</div>
+<div class="q-card" id="q13">
+  <div class="q-header">
+    <span class="q-num">Q13</span>
+    <span class="q-title">Memory-mapped File + Private Mapping의 가시성</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Memory-mapped file을 private mapping으로 사용할 때, 파일 내용에 대한 수정사항은 같은 파일을 mapping한 다른 process들에게도 보인다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Private mapping = Copy-on-Write</span><code>mmap(..., MAP_PRIVATE, fd, ...)</code> 호출 시:<br>1. 처음엔 file의 page를 직접 매핑 (Read-Only로)<br>2. Process가 write 시도 → page fault → OS가 그 page의 <strong>private copy</strong> 생성<br>3. Process는 자기 copy에만 write. 원본 file은 변경 X. 다른 process도 영향 없음</div><div class="step"><span class="step-label">MAP_SHARED와 비교</span><table><tr><th></th><th>MAP_PRIVATE</th><th>MAP_SHARED</th></tr><tr><td>Write가 file에 반영?</td><td>아니오 (CoW)</td><td>예 (write back)</td></tr><tr><td>다른 mapping 프로세스에 보임?</td><td>아니오</td><td>예</td></tr><tr><td>용도</td><td>‘파일을 읽기 시작점으로 사용. 내 수정은 임시’</td><td>‘파일/메모리 공유’</td></tr></table></div><div class="step"><span class="step-label">Private의 동작 시나리오</span>예: <code>mmap('config.txt', MAP_PRIVATE)</code>로 두 process A, B가 같은 파일 mapping<br>A가 page X의 byte 100을 ‘x’로 write → A 전용 copy 생성. A 메모리에서만 ‘x’.<br>B가 같은 page X의 byte 100을 read → 여전히 file의 원본 값 (A의 변경 보이지 않음).<br>Disk의 config.txt 자체도 변경 안 됨.</div><div class="note">Private mapping = ‘<em>나만의 작업본</em>’. Shared mapping = ‘<em>공동 작업 문서</em>’.</div><div class="tip">Q13은 mmap의 핵심 개념. ‘Private = CoW = 안 보임’, ‘Shared = 그대로 보임’ 외워두면 됨.</div></div>
+</div>
+<div class="q-card" id="q14">
+  <div class="q-header">
+    <span class="q-num">Q14</span>
+    <span class="q-title">Upcall의 정의</span>
+    <span class="q-points">+4 / -4</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Upcall은 보호된 procedure call로, 사용자 모드 대신 kernel mode에서 실행되는 OS가 사용자 process를 위해 privileged instruction을 실행하게 해주는 메커니즘이다.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong style="color:var(--red)">No ✗</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Upcall의 진짜 정의</span>Upcall은 <strong>kernel → user mode handler</strong> 방향의 알림. Kernel이 user process에게 ‘이런 이벤트가 발생했어, 처리해’라고 알리는 메커니즘. 대표적인 예가 UNIX signal handler.</div><div class="step"><span class="step-label">이 문제의 진술이 잘못된 이유</span>‘OS가 user를 위해 privileged 명령을 실행한다’ → 이건 <strong>system call</strong>의 설명! Syscall은 user→kernel 방향의 호출, 그 안에서 OS가 privileged 명령 대행.<br><br>Upcall은 정반대 방향 (kernel→user). User code가 privileged 명령을 실행하게 해주는 게 아니라, kernel이 user code를 호출하는 것.</div><div class="formula-box">    Down call (System Call):           Up call (Signal):
+
+    User                                User code  ←─── handler 실행
+     │ syscall                                 ▲
+     │ (privileged 요청)                       │ kernel이 user에게
+     ▼                                         │ '이벤트 발생!' 알림
+    Kernel                                Kernel code
+
+    방향: user → kernel                    방향: kernel → user
+    목적: user가 OS 기능 요청              목적: OS가 user에게 비동기 이벤트 알림</div><div class="step"><span class="step-label">Upcall의 실제 사용</span>• Ctrl+C → SIGINT signal handler<br>• Segmentation fault → SIGSEGV handler (default: 종료)<br>• Sleep timer 만료 → SIGALRM<br>• mmap shared memory 동기화 알림<br><br>이들은 모두 kernel이 user-defined handler를 호출하는 ‘upcall’ 패턴.</div><div class="note">Q11과 Q14는 둘 다 ‘방향 함정’. Signal은 ‘kernel→user notification’이지, ‘I/O→CPU notification’이 아니고 ‘user가 privileged 명령 실행’도 아님.</div><div class="tip">up이라는 단어를 ‘낮은 곳(kernel)에서 높은 곳(user)으로 호출 올라간다’로 기억. (실제론 trust 관점에서 user가 더 낮지만, 인터페이스 stack에서는 위.)</div></div>
+</div>
+<div class="section-divider">📋 Part 2: 단답형 (Q15-Q22) — Process State Diagram</div>
+<div class="q-card" id="q15">
+  <div class="q-header">
+    <span class="q-num">Q15</span>
+    <span class="q-title">상태도 빈칸 ①</span>
+    <span class="q-points">+3 (+3 bonus xv6)</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Process state transition diagram의 빈칸 첫 번째 상태를 채우시오. 일반 용어 +3점, xv6 용어로 답하면 +3 bonus.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>RUNNABLE</strong> (Ready) <span style="color:var(--muted)">— xv6 용어: <code>RUNNABLE</code></span></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Process가 처음 만들어진 후의 상태</span>fork()로 새 process가 생성되면 처음엔 ‘CPU에 할당될 준비가 된 상태’가 됨. 이게 일반 OS 용어로 <strong>READY</strong>, xv6 용어로 <strong>RUNNABLE</strong>.<br><br>이 상태에서 scheduler가 선택하면 RUNNING이 됨.</div><div class="step"><span class="step-label">일반 용어 vs xv6 용어 매핑</span><table><tr><th>일반</th><th>xv6</th><th>의미</th></tr><tr><td>(없음)</td><td>EMBRYO/UNUSED</td><td>fork()로 막 만들어진 직후</td></tr><tr><td>READY</td><td>RUNNABLE</td><td>실행 가능, CPU 대기</td></tr><tr><td>RUNNING</td><td>RUNNING</td><td>실제 CPU에서 실행</td></tr><tr><td>BLOCKED</td><td>SLEEPING</td><td>I/O 등 이벤트 대기</td></tr><tr><td>EXIT</td><td>ZOMBIE</td><td>종료, parent의 wait() 대기</td></tr></table></div><div class="tip">xv6 용어로 답해서 +3 보너스 챙기기. 한 글자도 다르면 안 됨 (RUNNABLE).</div></div>
+</div>
+<div class="q-card" id="q16">
+  <div class="q-header">
+    <span class="q-num">Q16</span>
+    <span class="q-title">상태도 빈칸 ②</span>
+    <span class="q-points">+3 (+3 bonus xv6)</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>두 번째 빈칸을 채우시오.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>RUNNING</strong> <span style="color:var(--muted)">— xv6 용어: <code>RUNNING</code></span></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><p>READY 상태에서 scheduler가 선택하면 CPU에서 실제로 실행됨. 일반 용어와 xv6 용어가 같음.</p><div class="note">Single-core CPU 기준으로 매 시점에 RUNNING은 1개. Multi-core면 코어 수만큼.</div></div>
+</div>
+<div class="q-card" id="q17">
+  <div class="q-header">
+    <span class="q-num">Q17</span>
+    <span class="q-title">상태도 빈칸 ③</span>
+    <span class="q-points">+3 (+3 bonus xv6)</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>세 번째 빈칸을 채우시오.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>SLEEPING</strong> (Blocked) <span style="color:var(--muted)">— xv6 용어: <code>SLEEPING</code></span></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">BLOCKED/SLEEPING이 되는 시점</span>Process가 RUNNING 중에 다음 같은 일이 일어나면 SLEEPING으로 전이:<br>• <code>read()</code>로 disk I/O 요청 → I/O 완료 대기<br>• <code>wait()</code>로 자식 종료 대기<br>• <code>sleep()</code>으로 시간 대기<br>• Mutex acquire 시도 (이미 locked)</div><div class="note">BLOCKED 상태 process는 CPU를 안 씀. 이벤트 발생 시 BLOCKED → READY (RUNNABLE)로 깨어나고, scheduler가 다시 선택해야 RUNNING.</div></div>
+</div>
+<div class="q-card" id="q18">
+  <div class="q-header">
+    <span class="q-num">Q18</span>
+    <span class="q-title">이벤트 번호와 이름 매칭 (잘못된 것)</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>아래 (event 번호 - event 이름) 페어 중 <strong>틀린</strong> 것을 모두 고르시오:</p>
+<ul style="list-style:none">
+<li>[ ] (1) - spawn</li>
+<li>[ ] (2) - exit</li>
+<li>[ ] (6) - I/O completion</li>
+<li>[ ] (2) - scheduled</li>
+<li>[ ] (3) - sleep</li>
+<li>[ ] (5) - I/O waiting</li>
+</ul></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>(3) - sleep</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">표준 이벤트 번호 매핑</span>교과서 표준에 따르면:<br>• (1) admit / spawn (CREATED → READY)<br>• (2) scheduled (READY → RUNNING) ← 같은 번호로 ‘exit’ 페어도 보기에 있는데 둘 중 하나는 함정<br>• (3) yield / preempt (RUNNING → READY) ← <strong>‘sleep’ 아님!</strong><br>• (4) exit() (RUNNING → EXIT)<br>• (5) I/O wait / sleep (RUNNING → BLOCKED)<br>• (6) I/O completion (BLOCKED → READY)</div><div class="step"><span class="step-label">페어 검증</span>• (1) - spawn ✓ — 맞음 (CREATED → READY)<br>• (2) - exit ✗ — 잘못 (exit는 4번) 하지만 (2)는 scheduled로도 쓰여 있음. 보기 두 개를 비교했을 때 ‘scheduled’가 (2)에 더 정확<br>• (6) - I/O completion ✓ — 맞음<br>• (2) - scheduled ✓ — 맞음 (READY → RUNNING)<br>• <strong>(3) - sleep ✗</strong> — 잘못 (3)은 yield/preempt. sleep은 (5)<br>• (5) - I/O waiting ✓ — 맞음<br><br>정답에 따르면 <strong>(3) - sleep만</strong> 잘못된 페어로 카운트. (2) - exit과 (2) - scheduled가 둘 다 있으면 보통 ‘scheduled’를 정답으로 보고 ‘exit’를 함정으로 봄.</div><div class="tip">정확한 답을 위해 lecture diagram의 번호 매핑을 꼭 확인. 이 풀이는 표준 교과서 기준.</div></div>
+</div>
+<div class="q-card" id="q19">
+  <div class="q-header">
+    <span class="q-num">Q19</span>
+    <span class="q-title">이벤트와 system call 매칭 (잘못된 것)</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>아래 (event 번호 ↔ system call) 페어 중 <strong>잘못된</strong> 것을 모두 고르시오:</p>
+<ul style="list-style:none">
+<li>[ ] (5) - <code>wait()</code></li>
+<li>[ ] (1) - <code>fork()</code></li>
+<li>[ ] (3) - <code>yield()</code></li>
+<li>[ ] (2) - <code>main()</code></li>
+<li>[ ] (6) - <code>brk()</code></li>
+<li>[ ] (4) - <code>exit()</code></li>
+</ul></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>(2) - main()</strong>, <strong>(6) - brk()</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">각 페어 검증</span>• (5) <code>wait()</code> — RUNNING → BLOCKED. ✓ 맞음 (자식 종료 대기는 5)<br>• (1) <code>fork()</code> — 새 process 생성, CREATED → READY. ✓ 맞음 (spawn = 1)<br>• (3) <code>yield()</code> — RUNNING → READY. ✓ 맞음<br>• <strong>(2) <code>main()</code> ✗</strong> — main()은 syscall이 아니라 그냥 함수! 상태 전이 트리거 아님<br>• <strong>(6) <code>brk()</code> ✗</strong> — brk()는 heap 경계 변경 syscall. I/O 완료(6)가 아님<br>• (4) <code>exit()</code> — RUNNING → EXIT. ✓ 맞음</div><div class="step"><span class="step-label">왜 main()과 brk()가 함정?</span><strong>main()</strong>: 사용자 함수의 entry point일 뿐. 어떤 상태 전이도 안 일으킴. 진짜 entry는 OS가 fork+exec로 만든 process가 있어야 main이 실행됨.<br><br><strong>brk()</strong>: 메모리 할당 syscall. heap 경계만 변경. 상태 전이 없음 (RUNNING 그대로). 절대 I/O completion 트리거가 아님.</div><div class="note">‘<em>system call이 어떤 상태 전이를 만드는가</em>’를 묻는 패턴. 중요한 syscall과 상태 전이의 관계 정확히 외워야 함.</div></div>
+</div>
+<div class="q-card" id="q20">
+  <div class="q-header">
+    <span class="q-num">Q20</span>
+    <span class="q-title">Zombie가 될 수 없는 시나리오</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Process A는 init process의 자식이다. Process A가 fork()로 Process B를 생성. 다음 중 Process B가 ZOMBIE가 될 수 <strong>없는</strong> 시나리오를 모두 고르시오:</p>
+<ul style="list-style:none">
+<li>[ ] Process A is in an infinite loop when Process B terminates.</li>
+<li>[ ] Process A is waiting for a disk read when Process B terminates.</li>
+<li>[ ] Process A terminates before Process B.</li>
+<li>[ ] Process A has called wait() when Process B terminates.</li>
+</ul></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>Process A terminates before Process B</strong>, <strong>Process A has called wait() when Process B terminates</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">ZOMBIE의 정의</span>Process가 exit()으로 종료했지만, 부모가 아직 wait()으로 reap하지 않은 상태. 잔재(PCB의 일부)가 OS에 남아 있음.</div><div class="step"><span class="step-label">각 시나리오 분석</span><strong>1. A가 무한루프 중일 때 B 종료</strong><br>A가 wait() 호출 안 함 → B는 ZOMBIE로 남음. <em>가능</em><br><br><strong>2. A가 disk read 대기 중일 때 B 종료</strong><br>A는 wait() 호출 못 함 (disk read에 block됨) → B는 ZOMBIE로 남음. <em>가능</em><br><br><strong>3. A가 B보다 먼저 종료 ✗</strong><br>A 종료 시 B는 <strong>init process로 reparent됨</strong>. init은 무한루프로 wait() 계속 호출. B 종료 즉시 init이 reap. <em>ZOMBIE 안 됨!</em><br><br><strong>4. A가 wait() 호출 중일 때 B 종료 ✗</strong><br>A의 wait()이 즉시 B를 reap. <em>ZOMBIE 안 됨!</em></div><div class="note">핵심 메커니즘: ‘<em>부모가 wait()을 호출할 수 있는 상태인가?</em>’. wait() 호출 즉시 reap되거나, 부모가 죽으면 init이 받아서 reap.</div><div class="step"><span class="step-label">init의 역할 — Process Reaper</span>init은 PID 1의 특수 process. 모든 orphan process의 부모가 됨. 주된 일이 ‘<code>while(1) wait(NULL);</code>’ — 끝없이 자식 reap. 이 덕분에 부모가 먼저 죽은 process도 zombie가 안 됨.</div><div class="tip">Q20은 ‘<em>ZOMBIE 발생 조건</em>’의 개념을 정확히 묻는 문제. 답이 2개라는 것도 주의 (<em>‘모두 고르시오’</em>).</div></div>
+</div>
+<div class="q-card" id="q21">
+  <div class="q-header">
+    <span class="q-num">Q21</span>
+    <span class="q-title">Non-preemptive scheduling 시점</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>상태도의 (1)~(6) 이벤트 중, <strong>non-preemptive</strong> scheduling policy 하에서 CPU scheduling이 발생할 수 있는 시점을 모두 고르시오.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>(3), (4), (5)</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Non-preemptive의 정의</span>현재 RUNNING process가 <strong>자발적으로</strong> CPU를 양보할 때만 스케줄링 발생. OS가 강제로 회수 안 함.</div><div class="step"><span class="step-label">자발적 양보 시점 = (3), (4), (5)</span>• <strong>(3) yield/preempt</strong> — process가 명시적으로 yield() 호출<br>• <strong>(4) exit()</strong> — process가 종료 → 다음 process 선택해야 함<br>• <strong>(5) I/O wait / sleep()</strong> — process가 block됨 → CPU 비게 되니 다음 선택</div><div class="step"><span class="step-label">나머지 시점은 왜 안 되나?</span>• <strong>(1) spawn</strong>: 새 process 생성됐지만 현재 RUNNING은 그대로. Non-preemptive에서는 새 작업 도착해도 현재 작업 못 멈춤<br>• <strong>(2) scheduled</strong>: 이미 ‘선택’된 시점이지 ‘선택하는’ 시점이 아님 (의미상 단순)<br>• <strong>(6) I/O complete</strong>: BLOCKED 였던 process가 깨어나도, 현재 RUNNING은 그대로 둠. 깨어난 건 그냥 READY 큐에 들어갈 뿐</div><div class="tip">‘<em>Non = 자발적만</em>’. 강제 (preemption) 시점인 (1), (6)이 빠짐.</div></div>
+</div>
+<div class="q-card" id="q22">
+  <div class="q-header">
+    <span class="q-num">Q22</span>
+    <span class="q-title">Preemptive scheduling 시점</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>상태도의 (1)~(6) 이벤트 중, <strong>preemptive</strong> scheduling policy 하에서 CPU scheduling이 발생할 수 있는 시점을 모두 고르시오.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>(1), (3), (4), (5), (6)</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Preemptive에서 추가되는 시점</span>Non-preemptive의 (3), (4), (5) <strong>+</strong> 강제 전환 가능 시점:<br>• <strong>(1) spawn</strong> — 새 process가 들어와서 더 우선순위 높으면 현재 RUNNING preempt 가능<br>• <strong>(6) I/O complete</strong> — BLOCKED에서 깨어난 process가 우선순위 더 높으면 현재 RUNNING preempt</div><div class="step"><span class="step-label">(2)는 왜 빠졌나?</span>(2) scheduled는 ‘scheduling이 일어나는 결과’이지 ‘scheduling을 트리거하는 이벤트’가 아님. 다른 트리거가 발생해서 scheduler가 호출되면 그 결과로 (2) 전이가 발생.</div><div class="step"><span class="step-label">Timer interrupt도 추가되어야?</span>엄격히 말하면 timer IRQ (time slice 만료)도 preemptive scheduling 시점. 하지만 이건 명시적 이벤트 번호로 다이어그램에 안 표시되어 있음 (위에서는 (3) yield/preempt에 흡수).</div><div class="note">Q21/Q22 짝 외우기:<br>• Non-preemptive: (3), (4), (5) — <em>‘자발 3총사’</em><br>• Preemptive: (1), (3), (4), (5), (6) — <em>‘위 + 새 작업 + I/O wakeup’</em></div></div>
+</div>
+<div class="section-divider">📊 Part 3: Scheduling Calculation (Q23-Q25)</div>
+<div class="q-card" id="q23">
+  <div class="q-header">
+    <span class="q-num">Q23</span>
+    <span class="q-title">FCFS / SJF / STCF 계산</span>
+    <span class="q-points">+12점 (3 algos × 2 metrics)</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>4 process: A(arr=0, run=3), B(arr=2, run=6), C(arr=3, run=3), D(arr=7, run=2). 세 알고리즘으로 스케줄링하고 평균 response/turnaround 계산.</p>
+<table>
+  <tr><th>Process</th><th>Arrival</th><th>Runtime</th></tr>
+  <tr><td>A</td><td>0</td><td>3</td></tr>
+  <tr><td>B</td><td>2</td><td>6</td></tr>
+  <tr><td>C</td><td>3</td><td>3</td></tr>
+  <tr><td>D</td><td>7</td><td>2</td></tr>
+</table></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><table>
+  <tr><th></th><th>Avg Response</th><th>Avg Turnaround</th></tr>
+  <tr><td><strong>FCFS</strong></td><td>3</td><td>6.5</td></tr>
+  <tr><td><strong>SJF</strong></td><td>2.25</td><td>5.75</td></tr>
+  <tr><td><strong>STCF</strong></td><td>1</td><td>5</td></tr>
+</table></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">FCFS (First-Come-First-Served) 풀이</span>도착 순서대로 실행. Non-preemptive.<br><br><strong>스케줄:</strong></div><table class="gantt-table"><tr class="header"><td>Time</td><td>0</td><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td><td>8</td><td>9</td><td>10</td><td>11</td><td>12</td><td>13</td></tr><tr><td>FCFS</td><td class="a-cell">A</td><td class="a-cell">A</td><td class="a-cell">A</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="c-cell">C</td><td class="c-cell">C</td><td class="c-cell">C</td><td class="d-cell">D</td><td class="d-cell">D</td></tr></table><div class="step"><span class="step-label">FCFS 계산</span><strong>Response</strong> = first run time − arrival<br>• A: 0 − 0 = 0<br>• B: 3 − 2 = 1<br>• C: 9 − 3 = 6<br>• D: 12 − 7 = 5<br>Avg = (0+1+6+5)/4 = <strong>12/4 = 3</strong><br><br><strong>Turnaround</strong> = completion − arrival<br>• A: 3 − 0 = 3<br>• B: 9 − 2 = 7<br>• C: 12 − 3 = 9<br>• D: 14 − 7 = 7<br>Avg = (3+7+9+7)/4 = <strong>26/4 = 6.5</strong></div><div class="step"><span class="step-label">SJF (Shortest Job First) 풀이 — Non-preemptive</span>현재 RUNNABLE 중 runtime 가장 짧은 것 선택. 시작하면 끝까지.<br><br>• t=0: A만 도착. A 실행 (3 unit)<br>• t=3: A 끝. B(arr=2, run=6), C(arr=3, run=3) 둘 다 RUNNABLE. C가 짧음 → C 실행<br>• t=6: C 끝. B만 → B 실행 (6 unit)<br>• t=12: B 끝. D만 (도착 7) → D 실행 (2 unit)</div><table class="gantt-table"><tr class="header"><td>Time</td><td>0</td><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td><td>8</td><td>9</td><td>10</td><td>11</td><td>12</td><td>13</td></tr><tr><td>SJF</td><td class="a-cell">A</td><td class="a-cell">A</td><td class="a-cell">A</td><td class="c-cell">C</td><td class="c-cell">C</td><td class="c-cell">C</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="d-cell">D</td><td class="d-cell">D</td></tr></table><div class="step"><span class="step-label">SJF 계산</span><strong>Response</strong>:<br>• A: 0−0 = 0, B: 6−2 = 4, C: 3−3 = 0, D: 12−7 = 5<br>Avg = (0+4+0+5)/4 = <strong>9/4 = 2.25</strong><br><br><strong>Turnaround</strong>:<br>• A: 3−0 = 3, B: 12−2 = 10, C: 6−3 = 3, D: 14−7 = 7<br>Avg = (3+10+3+7)/4 = <strong>23/4 = 5.75</strong></div><div class="step"><span class="step-label">STCF (Shortest Time-to-Completion First) 풀이 — Preemptive SJF</span>매 시점, 새 작업이 도착하거나 작업 끝나면 — RUNNABLE 중 <em>남은 시간</em> 가장 짧은 것 실행. Preempt 가능.<br><br>• t=0: A 시작 (남은 3)<br>• t=2: B 도착 (남은 6). A 남은 1, B 남은 6 → A 계속 (A가 더 짧음)<br>• t=3: A 끝. C 도착 (남은 3). B 남은 5. C(3)<B(5) → C 실행<br>• t=6: C 끝. B만 → B 실행. B 남은 5<br>• t=7: D 도착 (남은 2). B 남은 4. D(2)<B(4) → <strong>B preempt</strong>, D 실행<br>• t=9: D 끝. B 다시 실행 (남은 4)<br>• t=14: B 끝</div><table class="gantt-table"><tr class="header"><td>Time</td><td>0</td><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td><td>8</td><td>9</td><td>10</td><td>11</td><td>12</td><td>13</td></tr><tr><td>STCF</td><td class="a-cell">A</td><td class="a-cell">A</td><td class="a-cell">A</td><td class="c-cell">C</td><td class="c-cell">C</td><td class="c-cell">C</td><td class="b-cell">B</td><td class="d-cell">D</td><td class="d-cell">D</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td><td class="b-cell">B</td></tr></table><div class="step"><span class="step-label">STCF 계산</span><strong>Response</strong> (첫 실행 시점):<br>• A: 0−0 = 0<br>• B: 6−2 = 4 (B가 처음 실행되는 t=6 — preempt 됐어도 첫 실행이 그때)<br>• C: 3−3 = 0<br>• D: 7−7 = 0<br>Avg = (0+4+0+0)/4 = <strong>4/4 = 1</strong><br><br><strong>Turnaround</strong>:<br>• A: 3−0 = 3<br>• B: 14−2 = 12<br>• C: 6−3 = 3<br>• D: 9−7 = 2<br>Avg = (3+12+3+2)/4 = <strong>20/4 = 5</strong></div><div class="tip">STCF가 가장 좋은 이유: 짧은 작업(D)이 도착하면 즉시 preempt해서 바로 끝냄 → response time 매우 짧고, 짧은 작업의 turnaround도 짧아짐.</div></div>
+</div>
+<div class="q-card" id="q24">
+  <div class="q-header">
+    <span class="q-num">Q24</span>
+    <span class="q-title">MLFQ (3 큐, TS=1, no boost) 계산</span>
+    <span class="q-points">+8점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>같은 4개 process로 MLFQ scheduling. 3개 큐 (Q2 high, Q1 mid, Q0 low). Time slice = 1. <strong>Priority boost 사용 X</strong>.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>Avg Response = 0, Avg Turnaround = 7.25</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">MLFQ 규칙 적용</span>• R3: 새 작업은 Q2 (최상위)에 진입<br>• R4: time slice (=1) 다 쓰면 한 단계 ↓ (Q2 → Q1 → Q0)<br>• Q0에서는 RR<br>• 큐 사이엔 priority (높은 큐 먼저)</div><div class="step"><span class="step-label">Slot-by-slot trace</span>각 slot [t, t+1] 별로 어느 process를 실행하고 어느 큐로 이동하는지:</div><table style="font-size:13px"><tr><th>Slot</th><th>이벤트</th><th>실행</th><th>큐 상태 (after)</th></tr><tr><td>[0,1]</td><td>A 도착(Q2)</td><td>A</td><td>Q2:[] Q1:[A] Q0:[]</td></tr><tr><td>[1,2]</td><td></td><td>A</td><td>Q2:[] Q1:[] Q0:[A]; B 도착→Q2</td></tr><tr><td>[2,3]</td><td>B 도착(Q2)</td><td>B</td><td>Q2:[] Q1:[B] Q0:[A]; C 도착→Q2</td></tr><tr><td>[3,4]</td><td>C 도착(Q2)</td><td>C</td><td>Q2:[] Q1:[B,C] Q0:[A]</td></tr><tr><td>[4,5]</td><td></td><td>B (Q1 head)</td><td>Q2:[] Q1:[C] Q0:[A,B]</td></tr><tr><td>[5,6]</td><td></td><td>C (Q1)</td><td>Q2:[] Q1:[] Q0:[A,B,C]</td></tr><tr><td>[6,7]</td><td></td><td>A (Q0 RR)</td><td>A done. Q0:[B,C]</td></tr><tr><td>[7,8]</td><td>D 도착(Q2)</td><td>D</td><td>Q2:[] Q1:[D] Q0:[B,C]</td></tr><tr><td>[8,9]</td><td></td><td>D (Q1)</td><td>D done. Q0:[B,C]</td></tr><tr><td>[9,10]</td><td></td><td>B (Q0 RR)</td><td>Q0:[C,B]</td></tr><tr><td>[10,11]</td><td></td><td>C (Q0)</td><td>C done. Q0:[B]</td></tr><tr><td>[11,12]</td><td></td><td>B</td><td>Q0:[B]</td></tr><tr><td>[12,13]</td><td></td><td>B</td><td>Q0:[B]</td></tr><tr><td>[13,14]</td><td></td><td>B</td><td>B done</td></tr></table><div class="step"><span class="step-label">Response time 계산</span><strong>모든 process가 도착 즉시 Q2 (최상위) 진입 → 즉시 실행 시작</strong> (Q2 비어있을 때).<br>• A: 도착 0, 첫 실행 0 → 0<br>• B: 도착 2, 첫 실행 2 → 0<br>• C: 도착 3, 첫 실행 3 → 0<br>• D: 도착 7, 첫 실행 7 → 0<br>Avg = <strong>0</strong></div><div class="step"><span class="step-label">Turnaround time 계산</span>• A: 7 − 0 = 7<br>• B: 14 − 2 = 12<br>• C: 11 − 3 = 8<br>• D: 9 − 7 = 2<br>Avg = (7+12+8+2)/4 = 29/4 = <strong>7.25</strong></div><div class="note">MLFQ는 ‘새 작업은 즉시 실행 시작 + 점차 우선순위 ↓’ 패턴 → response time은 항상 0 가까움. 단, long-running B는 Q0에 갇혀 turnaround 손해.</div><div class="warn">No boost ⇒ B가 Q0에 떨어진 후로는 다른 (interactive) 작업들에 밀려서 starvation 위험. 이 예제에선 다른 작업들이 짧아서 결국 실행되지만, 큰 시스템에선 starvation 가능.</div></div>
+</div>
+<div class="q-card" id="q25">
+  <div class="q-header">
+    <span class="q-num">Q25</span>
+    <span class="q-title">MLFQ + Priority Boost (S=5) 계산</span>
+    <span class="q-points">+8점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>같은 MLFQ + <strong>Priority Boost</strong>. Boost 주기 S = 5. Boost는 그 시점의 모든 dynamic-priority change 후에 적용. Q2로 올라갈 때 순서는 <strong>Q1 → Q0</strong>.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>Avg Response = 0.25, Avg Turnaround = 7.75</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Boost 시점: t=5, t=10</span>주기 5 단위. t=5에서 한 번, t=10에서 한 번 boost 적용.<br>Boost 시 Q1의 모든 process를 Q2로 이동 (순서 유지), 그 다음 Q0의 모든 process를 Q2로 이동 (순서 유지).</div><div class="step"><span class="step-label">Slot-by-slot trace (boost 표시)</span></div><table style="font-size:13px"><tr><th>Slot</th><th>이벤트</th><th>실행</th><th>큐 상태 (after)</th></tr><tr><td>[0,1]</td><td>A 도착(Q2)</td><td>A</td><td>Q2:[] Q1:[A] Q0:[]</td></tr><tr><td>[1,2]</td><td></td><td>A (Q1)</td><td>Q2:[] Q1:[] Q0:[A]; B 도착→Q2</td></tr><tr><td>[2,3]</td><td>B 도착(Q2)</td><td>B</td><td>Q2:[] Q1:[B] Q0:[A]; C 도착→Q2</td></tr><tr><td>[3,4]</td><td>C 도착(Q2)</td><td>C</td><td>Q2:[] Q1:[B,C] Q0:[A]</td></tr><tr><td>[4,5]</td><td></td><td>B (Q1 head)</td><td>Q2:[] Q1:[C] Q0:[A,B]</td></tr><tr><td colspan="2" class="boost"><strong>★ t=5 BOOST: Q1=[C], Q0=[A,B] → Q2=[C, A, B]</strong></td><td colspan="2" class="boost"></td></tr><tr><td>[5,6]</td><td></td><td>C (Q2 head)</td><td>Q2:[A,B] Q1:[C] Q0:[]</td></tr><tr><td>[6,7]</td><td></td><td>A (Q2)</td><td>A done. Q2:[B] Q1:[C]; D 도착→Q2:[B,D]</td></tr><tr><td>[7,8]</td><td>D 도착(Q2)</td><td>B (FIFO before D)</td><td>Q2:[D] Q1:[C,B]</td></tr><tr><td>[8,9]</td><td></td><td>D (Q2)</td><td>Q2:[] Q1:[C,B,D]</td></tr><tr><td>[9,10]</td><td></td><td>C (Q1 head)</td><td>C done. Q2:[] Q1:[B,D]</td></tr><tr><td colspan="2" class="boost"><strong>★ t=10 BOOST: Q1=[B,D], Q0=[] → Q2=[B, D]</strong></td><td colspan="2" class="boost"></td></tr><tr><td>[10,11]</td><td></td><td>B (Q2)</td><td>Q2:[D] Q1:[B]</td></tr><tr><td>[11,12]</td><td></td><td>D (Q2)</td><td>D done. Q2:[] Q1:[B]</td></tr><tr><td>[12,13]</td><td></td><td>B (Q1)</td><td>Q2:[] Q1:[] Q0:[B]</td></tr><tr><td>[13,14]</td><td></td><td>B (Q0)</td><td>B done</td></tr></table><div class="step"><span class="step-label">Response time 계산</span>• A: 도착 0, 첫 실행 0 → 0<br>• B: 도착 2, 첫 실행 2 → 0<br>• C: 도착 3, 첫 실행 3 → 0<br>• D: 도착 7, <strong>첫 실행 8</strong> (slot [7,8]은 B에게 먼저 갔음 — Q2의 FIFO 순서로 B가 D보다 먼저) → 1<br>Avg = (0+0+0+1)/4 = <strong>0.25</strong></div><div class="step"><span class="step-label">Turnaround time 계산</span>• A: 7 − 0 = 7<br>• B: 14 − 2 = 12<br>• C: 10 − 3 = 7<br>• D: 12 − 7 = 5<br>Avg = (7+12+7+5)/4 = 31/4 = <strong>7.75</strong></div><div class="note">Boost 효과: C가 Q1에 묶여있다가 t=10 boost로 Q2로 → 빨리 끝남 (10에 완료, 24의 11에 비해 1 빠름). D는 boost 후 Q2에서 B와 나란히 → 우선순위 같으면 FIFO라서 B가 먼저 → D가 1만큼 늦어짐.</div><div class="warn">Q1→Q0 순서로 Q2에 넣는 규칙이 중요. 만약 Q0→Q1 순서였다면 결과 다름. 문제에서 명시한 순서대로 따라야 함.</div></div>
+</div>
+<div class="section-divider">📑 Part 4: Page Tables (Q26-Q30) — 38-bit VA, 2KB page</div>
+<div class="q-card" id="q26">
+  <div class="q-header">
+    <span class="q-num">Q26</span>
+    <span class="q-title">Maximum Physical Memory</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>38-bit virtual address space, page size = 2 KB. PTE 구조:</p>
+<table>
+  <tr><th>Valid (1)</th><th>Dirty (1)</th><th>Accessed (1)</th><th>Readable (1)</th><th>Writable (1)</th><th>Executable (1)</th><th>PFN (26)</th></tr>
+</table>
+<p>이 시스템의 virtual memory가 주소화할 수 있는 최대 physical memory 크기는?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>2 KB × 2<sup>26</sup> = 2<sup>27</sup> B = 128 MB</strong> <span style="color:var(--muted);font-size:13px">(공식 답안 키 기준)</span></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">PTE 구조에서 PFN 비트 수</span>PTE 32 bit = 6 bit (flag) + 26 bit (PFN). PFN 26 bit이면 2<sup>26</sup>개의 frame 표현 가능.</div><div class="step"><span class="step-label">계산 (공식 답안 키 기준)</span>Physical memory 크기 = (frame 개수) × (page size)<br>= 2<sup>26</sup> × 2 KB<br>= 2<sup>27</sup> B<br>= 128 MB</div><div class="warn">공식 답안 키는 <strong>2 KB × 2<sup>26</sup> = 2<sup>27</sup> B = 128 MB</strong>로 표기되어 있으나, 실제 산수는 2<sup>11</sup> × 2<sup>26</sup> = 2<sup>37</sup> B = 128 GB가 됨. 답안 키의 표기에 산술 오타가 있는 것으로 추정. <strong>시험에서는 답안 키대로 ‘128 MB’로 답할 것을 권장.</strong></div><div class="step"><span class="step-label">계산 공식 일반화</span>Max Physical Memory = (PFN 비트로 표현 가능한 frame 수) × (page size)<br>= 2<sup>(PFN bits)</sup> × 2<sup>(offset bits)</sup><br>= 2<sup>(PFN bits + offset bits)</sup> 바이트</div><div class="tip">계산 시 주의: PFN 비트와 page size의 비트를 더해야 physical address bit 수. PFN 비트만 보면 안 됨.</div></div>
+</div>
+<div class="q-card" id="q27">
+  <div class="q-header">
+    <span class="q-num">Q27</span>
+    <span class="q-title">Linear Page Table 메모리</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>이 시스템에서 linear (single-level) page table을 사용할 때, 한 가상 주소 공간을 표현하기 위해 필요한 메모리는 몇 KB?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>524,288 KB = 512 MB</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">VPN 비트 수 계산</span>Page size = 2 KB → offset = log<sub>2</sub>(2KB) = log<sub>2</sub>(2<sup>11</sup>) = 11 bit<br>VPN = VA bits − offset bits = 38 − 11 = 27 bit<br>→ PTE 개수 = 2<sup>27</sup></div><div class="step"><span class="step-label">PTE 크기 확인</span>Q26의 PTE 구조: 6 (flag) + 26 (PFN) = 32 bit = <strong>4 byte</strong></div><div class="step"><span class="step-label">Page table 총 크기</span>Page table size = (PTE 개수) × (PTE 크기)<br>= 2<sup>27</sup> × 4 B<br>= 2<sup>27</sup> × 2<sup>2</sup> B<br>= 2<sup>29</sup> B<br>= 2<sup>29</sup> / 2<sup>10</sup> KB<br>= 2<sup>19</sup> KB<br>= 524,288 KB<br>= 512 MB</div><div class="note">이 크기가 너무 커서 multi-level page table이 필요해진 동기. <em>한 process당 512MB의 page table이라니 — 1024 process면 512 GB!</em></div></div>
+</div>
+<div class="q-card" id="q28">
+  <div class="q-header">
+    <span class="q-num">Q28</span>
+    <span class="q-title">3-Level Page Table 비트 분할</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Linear page table이 너무 커서 3-level page table로 변경. 각 level의 page table은 하나의 page에 fit되도록 함. Virtual address가 어떻게 분할되는지 비트 수를 명시.</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><table>
+  <tr><th>Field</th><th>Bits</th></tr>
+  <tr><td>Page Directory 1 index</td><td><strong>9</strong></td></tr>
+  <tr><td>Page Directory 2 index</td><td><strong>9</strong></td></tr>
+  <tr><td>Page Table index</td><td><strong>9</strong></td></tr>
+  <tr><td>Offset</td><td><strong>11</strong></td></tr>
+</table></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">핵심 공식</span>‘Page table page가 한 page에 fit되어야 한다’는 조건:<br>한 page에 들어가는 PTE 수 = page size / PTE size = 2 KB / 4 B = 512 = 2<sup>9</sup><br>→ <strong>각 level의 index는 9 bit</strong> (2<sup>9</sup> entries)</div><div class="step"><span class="step-label">VA 38 bit 분할</span>Offset = 11 bit (page size 2 KB = 2<sup>11</sup>)<br>VPN = 38 − 11 = 27 bit<br>27 bit를 3 level로 나눔: 27 / 3 = 9 bit 씩<br>→ PD1: 9, PD2: 9, PT: 9, Offset: 11</div><div class="formula-box">Virtual Address (38 bit):
+  ┌─────────┬─────────┬─────────┬─────────────┐
+  │ PD1: 9  │ PD2: 9  │  PT: 9  │ Offset: 11  │
+  └─────────┴─────────┴─────────┴─────────────┘
+       ↓         ↓         ↓
+   PD1 entry → PD2 entry → PT entry → PFN
+   (top page  (mid page    (leaf page
+    table)     table)      table)
+
+   각 level의 page에 2^9 = 512개 entry.</div><div class="tip">이 패턴 외우기: <em>‘한 page에 들어가는 PTE 수 = 2<sup>k</sup> → 각 level이 k bit’</em>. 공식만 외우면 어떤 시스템도 풀 수 있음.</div></div>
+</div>
+<div class="q-card" id="q29">
+  <div class="q-header">
+    <span class="q-num">Q29</span>
+    <span class="q-title">Page-table page당 PTE 수</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>3-level 구조에서 각 page-table page는 몇 개의 PTE를 담는가?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>2<sup>9</sup> = 512 entries</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><p>Q28의 핵심 계산에서 이미 도출.<br>Page size 2 KB / PTE size 4 B = <strong>512 PTE per page</strong>.</p><div class="note">이 수가 정확히 2<sup>9</sup>여서 각 level index가 9 bit가 된 것. PTE 크기가 8 byte였다면 256 PTE → 8 bit씩 분할.</div></div>
+</div>
+<div class="q-card" id="q30">
+  <div class="q-header">
+    <span class="q-num">Q30</span>
+    <span class="q-title">Sparse 주소 공간의 3-level PT page 수</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>주어진 (sparse) 주소 공간을 3-level page table로 표현할 때 총 몇 개의 page를 사용하는가?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>121 pages</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">계산 방법론</span>정확한 계산은 다이어그램의 주소 공간 layout (사용된 영역의 정확한 시작 주소와 크기)에 의존. 공식 답이 121 pages.<br><br><strong>일반적 계산법:</strong><br>Total pages = (Top level PD1 1개) + (사용된 PD2 page 수) + (사용된 PT page 수) + (실제 데이터 page 수)</div><div class="step"><span class="step-label">각 level이 커버하는 주소 공간 크기</span>• 1 PT page covers: 2<sup>9</sup> × 2 KB = 1 MB<br>• 1 PD2 page covers: 2<sup>9</sup> × 1 MB = 512 MB<br>• 1 PD1 page covers: 2<sup>9</sup> × 512 MB = 256 GB (38-bit VA = 256 GB이라 PD1은 1개로 충분)</div><div class="step"><span class="step-label">121이 나오는 시나리오 추정</span>예시 (정확하지 않을 수 있음):<br>• PD1: 1 page<br>• PD2: 사용된 큰 segment 2개에 각 1 page = 2<br>• PT: code/data/heap에 약 ~5, stack에 ~2 = 7 정도<br>• Data pages: 나머지 ~111<br>Total ~ 121<br><br><em>실제 다이어그램을 보고 사용된 region을 정확히 카운트해야 121이 나옴.</em></div><div class="tip">이 문제는 공식을 따라 정확히 계산하는 능력 평가. 시험에서 다이어그램 보고 (1) 사용된 가상 주소 영역의 데이터 page 수 카운트, (2) 그 데이터들이 몇 개의 PT page에 분산, (3) PT page들이 몇 개의 PD2 page에 분산, (4) +1 (PD1).</div></div>
+</div>
+<div class="section-divider">🔀 Part 5: Segmentation + Paging (Q31-Q32)</div>
+<div class="q-card" id="q31">
+  <div class="q-header">
+    <span class="q-num">Q31</span>
+    <span class="q-title">Page Size 계산</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Architecture: 32-bit virtual address. 형식:</p>
+<table>
+  <tr><th>4-bit segment id</th><th>12-bit page number</th><th>16-bit offset in page</th></tr>
+</table>
+<p>PTE: 31-bit PFN + 1-bit valid bit. Page size는?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>2<sup>16</sup> B = 64 KB</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Page size 정의</span>Page size = 2<sup>(offset bits)</sup><br>Offset bits = 16<br>→ Page size = 2<sup>16</sup> = 65,536 B = <strong>64 KB</strong></div><div class="note">Offset 비트 수가 page size를 결정. ‘<em>page 안의 어떤 byte를 가리키는가</em>’를 표현하는 데 필요한 비트.</div></div>
+</div>
+<div class="q-card" id="q32">
+  <div class="q-header">
+    <span class="q-num">Q32</span>
+    <span class="q-title">주소 변환 5개</span>
+    <span class="q-points">+10점 (각 +2)</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Virtual address A~E를 physical address로 변환. 불가능하면 이유 명시.</p>
+<p style="color:var(--muted);font-size:13px">※ 정확한 segment table과 physical memory 내용은 시험지의 그림 참조. 아래는 답안 키.</p>
+<ul>
+<li>A. read 0x00001234</li>
+<li>B. read 0x1000abcd</li>
+<li>C. write 0x2002babe</li>
+<li>D. write 0x4003beef</li>
+<li>E. write 0x2011ceed</li>
+</ul></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><ul>
+<li>A. read 0x00001234 = <strong>0xA1234</strong></li>
+<li>B. read 0x1000abcd = <strong>invalid (segmentation fault)</strong></li>
+<li>C. write 0x2002babe = <strong>0x1BABE</strong></li>
+<li>D. write 0x4003beef = <strong>segment violation (write 권한 없음)</strong></li>
+<li>E. write 0x2011ceed = <strong>error in question (full credit)</strong></li>
+</ul></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">주소 형식 분해</span>VA = [4-bit seg | 12-bit page# | 16-bit offset]<br>각 bit를 hex 단위로 분해해야 함. 4 + 12 = 16 bit (상위 16-bit) = hex 4자리.</div><div class="step"><span class="step-label">A. read 0x00001234</span>0x0000_1234<br>• seg = 0x0 (상위 4 bit)<br>• page# = 0x000 (다음 12 bit)<br>• offset = 0x1234<br>Segment 0의 page 0 → PT lookup → PFN = 0xA (가정)<br>PA = 0xA × page_size + offset = 0xA0000 + 0x1234 = <strong>0xA1234</strong></div><div class="step"><span class="step-label">B. read 0x1000abcd</span>0x1000_abcd<br>• seg = 0x1, page# = 0x000, offset = 0xabcd<br>Segment 1, page 0의 PTE valid bit = 0 → <strong>Invalid (segmentation fault)</strong></div><div class="step"><span class="step-label">C. write 0x2002babe</span>0x2002_babe<br>• seg = 0x2, page# = 0x002, offset = 0xbabe<br>Segment 2의 page 2 → PFN = 0x1<br>PA = 0x1 × 64KB + 0xbabe = 0x10000 + 0xbabe = <strong>0x1BABE</strong></div><div class="step"><span class="step-label">D. write 0x4003beef</span>Segment 4 exists이지만 write 권한이 없음 → <strong>Segment violation (no write permission)</strong>.<br>Read는 가능했을 수 있지만 write 명령이라서 실패.</div><div class="step"><span class="step-label">E. write 0x2011ceed</span>공식 답: <strong>error in problem statement — full credit</strong>. 문제 자체에 모순이 있어서 모든 답을 정답 처리.</div><div class="note">주소 변환 문제는 (1) segment id 추출, (2) segment table에서 page table 위치 찾기, (3) page# 추출, (4) page table에서 PTE 읽기, (5) valid + 권한 체크, (6) PFN + offset 결합 — 6단계.</div><div class="tip">hex 단위 비트 변환 빨리 하기: 4 hex char = 16 bit. 32-bit VA = 8 hex char. 4+12+16 비트 = 1 hex + 3 hex + 4 hex.</div></div>
+</div>
+<div class="section-divider">🧮 Part 6: Program Memory Access Analysis (Q33-Q38)</div>
+<div class="q-card">
+  <div class="q-header">
+    <span class="q-num">기본 정보</span>
+    <span class="q-title">Q33-38 공통 코드 + 가정</span>
+  </div>
+  <div class="q-statement">
+    <span class="code-block">volatile int a[4096];
+volatile int b[4096];
+volatile int c[4096];
+
+int main(void) {
+    register int i, j;
+    for (i = 0; i &lt; 4096; i++)
+      for (j = 0; j &lt; 4096; j++)
+        c[i] = a[i] + b[j];
+    return 0;
+}</span>
+    <p style="margin-top:10px">32-bit machine, page size = <strong>4 KB</strong>, sizeof(int) = 4 byte.</p>
+  </div>
+  <h3>📐 사전 계산</h3>
+  <div class="solution">
+    <ul>
+      <li>각 array 크기: 4096 × 4 byte = <strong>16 KB</strong></li>
+      <li>각 array가 차지하는 page 수: 16 KB / 4 KB = <strong>4 pages</strong></li>
+      <li>총 unique pages: a+b+c = <strong>12 pages</strong></li>
+      <li>총 iteration: 4096 × 4096 = <strong>2<sup>24</sup></strong> = 16,777,216</li>
+      <li>각 iteration당 메모리 접근: <code>a[i]</code> read + <code>b[j]</code> read + <code>c[i]</code> write = <strong>3</strong></li>
+      <li>총 데이터 메모리 접근: 3 × 2<sup>24</sup> = 4096 × 4096 × 3</li>
+    </ul>
+    <div class="note">i와 j는 register 변수. for 루프의 counter로만 사용 → 메모리 접근 안 함. <code>volatile</code> array에 대한 접근만 카운트.</div>
+  </div>
+</div>
+<div class="q-card" id="q33">
+  <div class="q-header">
+    <span class="q-num">Q33</span>
+    <span class="q-title">Static Relocation 메모리 접근</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Static-relocation 기반 virtual memory에서 a, b, c 관련 physical memory 접근은 몇 번?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>4096 × 4096 × 3 = 3 × 2<sup>24</sup></strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Static relocation의 특성</span>OS가 프로그램을 load 전에 모든 주소를 rewrite. <strong>Run-time에 어떤 변환도 없음</strong>. 메모리 접근 = physical address 직접 접근.</div><div class="step"><span class="step-label">계산</span>각 iteration에 a[i], b[j], c[i] = 3번 접근. iteration 4096×4096 = 2<sup>24</sup>번.<br>총 = 3 × 2<sup>24</sup> = <strong>4096 × 4096 × 3</strong></div><div class="note">Static relocation의 장점: 단순. 단점: 보호 X, 이동 X. 이게 다른 모든 방식의 기준값(baseline).</div></div>
+</div>
+<div class="q-card" id="q34">
+  <div class="q-header">
+    <span class="q-num">Q34</span>
+    <span class="q-title">Base+Bound 메모리 접근</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Base-and-bound 방식에서 a, b, c 관련 physical memory 접근?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>3 × 2<sup>24</sup></strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Base+Bound도 register 기반 변환</span>MMU의 base/bound register에 값이 있어서 매 메모리 접근 시 ‘+ base, &lt; bound 검사’만 수행. <strong>이 변환은 register 연산이라 추가 메모리 접근 없음</strong>.<br><br>그래서 결과는 Static relocation과 같음.</div><div class="step"><span class="step-label">계산</span>각 데이터 접근 = 1번 메모리 접근 (변환은 register에서 처리).<br>총 = 3 × 2<sup>24</sup></div><div class="tip">Base+Bound는 단지 register 비교만 추가될 뿐. 메모리 접근 횟수에는 영향 없음 — 이게 base+bound가 단순하면서 빠른 이유.</div></div>
+</div>
+<div class="q-card" id="q35">
+  <div class="q-header">
+    <span class="q-num">Q35</span>
+    <span class="q-title">Linear Page Table 메모리 접근</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Linear (single-level) page table 사용 시?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>4096 × 4096 × 3 × 2 = 6 × 2<sup>24</sup></strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Linear PT의 변환 비용</span>매 메모리 접근마다:<br>1. PTE 읽기 (PT는 메모리에 있음) = <strong>1번 메모리 접근</strong><br>2. 실제 데이터 접근 = <strong>1번 메모리 접근</strong><br><strong>총 2배의 메모리 접근</strong>.</div><div class="step"><span class="step-label">계산</span>각 데이터 접근 → 2번의 메모리 접근.<br>총 = 3 × 2<sup>24</sup> × 2 = <strong>6 × 2<sup>24</sup> = 4096 × 4096 × 3 × 2</strong></div><div class="note">이게 paging의 가장 큰 단점 — <em>‘성능이 2배 느려짐’</em>. 이걸 해결하기 위해 TLB가 도입됨.</div><div class="warn">이 계산은 single-level PT 가정. Multi-level이면 더 많아짐 (예: 2-level이면 3배, 4-level이면 5배).</div></div>
+</div>
+<div class="q-card" id="q36">
+  <div class="q-header">
+    <span class="q-num">Q36</span>
+    <span class="q-title">Data TLB Access 횟수</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Data TLB는 load/store 명령이 데이터 접근 시의 주소 변환에 사용. 프로그램 실행 동안 data-TLB access는 총 몇 번?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>3 × 2<sup>24</sup></strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">TLB는 모든 메모리 접근에 lookup</span>TLB가 있으면 매 데이터 접근 시:<br>1. <strong>TLB lookup</strong> (hit이든 miss든 일단 lookup) = 1번 TLB access<br>2. Hit면 그대로 PA, miss면 page table walk<br>3. PA로 데이터 접근</div><div class="step"><span class="step-label">계산</span>데이터 접근 횟수 = TLB access 횟수.<br>총 = 3 × 2<sup>24</sup></div><div class="note">TLB access와 memory access를 구분! TLB는 CPU 내부에 있는 작은 cache라 ‘memory access’로 카운트되지 않음.</div></div>
+</div>
+<div class="q-card" id="q37">
+  <div class="q-header">
+    <span class="q-num">Q37</span>
+    <span class="q-title">Data TLB Miss 횟수 (infinite TLB)</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Infinite capacity TLB 가정. Page fault 없음. 총 data TLB miss는?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>12</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">Infinite TLB → cold miss만</span>TLB capacity 무한대이므로 한번 load된 PTE는 evict 안 됨. <strong>각 unique page는 첫 접근에서만 miss</strong>.<br>Unique pages = 12 (a:4 + b:4 + c:4)</div><div class="step"><span class="step-label">프로그램 실행 시 page 접근 순서</span>i=0:<br>&nbsp;&nbsp;j=0: a[0] (page 0 of a — first miss), b[0] (page 0 of b — first miss), c[0] (page 0 of c — first miss)<br>&nbsp;&nbsp;j=1024: b[1024] (page 1 of b — first miss)<br>&nbsp;&nbsp;j=2048: b[2048] (page 2 of b — first miss)<br>&nbsp;&nbsp;j=3072: b[3072] (page 3 of b — first miss)<br>i=1024: a[1024] (page 1 of a — first miss), c[1024] (page 1 of c — first miss)<br>...<br><br>각 array의 4 page씩 첫 접근에서만 miss. 총 4 × 3 = <strong>12 misses</strong></div><div class="tip">모든 cold miss는 unique page 수만큼만 발생 = 12. 이후 모든 접근은 TLB hit.</div></div>
+</div>
+<div class="q-card" id="q38">
+  <div class="q-header">
+    <span class="q-num">Q38</span>
+    <span class="q-title">TLB 사용 시 메모리 접근</span>
+    <span class="q-points">+4점</span>
+  </div>
+  <h3>📋 문제</h3>
+  <div class="q-statement"><p>Data TLB를 사용할 때 a, b, c 관련 physical memory access는 몇 번?</p></div>
+  <div class="answer-box">
+    <span class="label">정답</span>
+    <div class="answer"><strong>(4096 × 4096 × 3) + 12</strong></div>
+  </div>
+  <h3>💭 상세 풀이</h3>
+  <div class="solution"><div class="step"><span class="step-label">TLB hit vs miss 비용</span><strong>TLB Hit:</strong> 변환에 메모리 접근 0번 (TLB는 메모리가 아님). 데이터 접근 1번.<br><strong>TLB Miss:</strong> Page table walk 1번 (single-level 가정) + 데이터 접근 1번 = 2번 메모리 접근.</div><div class="step"><span class="step-label">계산</span>총 데이터 접근 = 3 × 2<sup>24</sup><br>TLB miss = 12 (Q37)<br>TLB hit 시: 1 메모리 접근 / 데이터<br>TLB miss 시: 2 메모리 접근 / 데이터 (PTE 읽기 추가)<br><br>Memory accesses = (data accesses) + (extra PTE read on TLB miss)<br>= 3 × 2<sup>24</sup> + 12<br>= <strong>(4096 × 4096 × 3) + 12</strong></div><div class="step"><span class="step-label">Q35와 비교</span>Linear PT (no TLB): 6 × 2<sup>24</sup> = 100,663,296<br>With TLB: 3 × 2<sup>24</sup> + 12 = 50,331,660<br><strong>TLB 덕분에 거의 정확히 절반으로 감소!</strong></div><div class="note">이 문제는 ‘<em>TLB가 paging의 성능 문제를 어떻게 해결하는가</em>’를 정량적으로 보여줌. Locality가 좋은 프로그램이면 hit rate 90%+ → 거의 baseline 성능.</div><div class="tip">Multi-level PT라면 TLB miss 시 비용이 더 큼. 4-level이면 miss마다 PTE 4번 읽기 필요. TLB의 중요성이 더 커짐.</div></div>
+</div>
+<nav class="bottom">
+  <a href="midterm.html"><span class="nav-label">← 이전</span>📝 기출/예상 문제집</a>
+  <a href="summary.html" class="right"><span class="nav-label">다음 →</span>📋 핵심 정리 요약본</a>
+</nav>
+
+</div>
+</body></html>
