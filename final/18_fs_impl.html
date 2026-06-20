@@ -1,0 +1,632 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18. File System Implementation (VSFS) | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-fs2"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 18</span>
+  <h1>File System Implementation (VSFS)</h1>
+  <div class="sub">디스크 위에 파일과 디렉터리를 실제로 어떻게 올리나 — on-disk layout · inode · 할당 방식 · I/O path</div>
+  <div class="chips"><span>VSFS 레이아웃</span><span>inode·multi-level index</span><span>direct/indirect</span><span>최대 파일 크기 4144KB</span><span>Contiguous·Linked·FAT·Indexed·Extent</span><span>directory entry</span><span>read/write path</span><span>bitmap</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#layout">on-disk 레이아웃</a>
+  <a href="#inode">inode</a>
+  <a href="#alloc">할당 방식</a>
+  <a href="#multi">Multi-level Index</a>
+  <a href="#maxsize">최대 파일 크기</a>
+  <a href="#dir">Directory</a>
+  <a href="#read">Read path</a>
+  <a href="#write">Write path</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li><b>파일 시스템 구현 = ① on-disk 구조</b>(파일·디렉터리·metadata를 disk에 어떻게 표현?) <b>+ ② access method</b>(open/read/write가 어떤 블록을 건드리나?).</li>
+    <li><b>VSFS on-disk 레이아웃</b>(블록 순서): <b>Superblock → inode bitmap → data bitmap → inode table → data region</b>. block = 4KB.</li>
+    <li><b>inode</b> = 파일 1개의 metadata(mode·owner·size·timestamp + <b>데이터 블록 매핑</b>). 256B면 4KB 블록에 16개. 매핑은 <b>multi-level index</b>: VSFS는 <b>12 direct + 1 single indirect</b>(교수님은 일반론으로 double/triple도 설명).</li>
+    <li><b>할당 방식 5종</b>: Contiguous(외부단편화 최악·random 빠름) → Linked(단편화X·random 느림·포인터 깨짐) → <b>FAT</b>(linked 포인터를 별도 테이블로, 메모리 caching→random 빠름) → Indexed(포인터 array, 작은 파일에 metadata 낭비) → <b>Multi-level index</b>(작은 파일=direct만, 큰 파일=indirect 추가→낭비 적고 큰 파일도 지원) → Extent(B+tree, Ext4).</li>
+    <li><b>최대 파일 크기 = (direct + indirect가 가리키는 블록 수) × block size.</b> VSFS = (12 + 1024)×4KB = <b>4144KB</b>(xv6 최대 파일 크기).</li>
+    <li><b>directory</b> = 특수 파일, 내용은 <b>&lt;inode#, rec_len, name_len, name&gt; 가변길이 entry 리스트</b>. 파일 찾기 = 이름 매칭 후 inode# 획득. <b>권한은 directory entry가 아니라 inode에.</b></li>
+    <li><b>I/O path</b>: open=경로를 root inode→root data→…→bar inode 순으로 따라감. read=매 블록마다 inode read(매핑 찾기)+data read+inode write(a-time). write=delayed write(page cache 버퍼링), create는 bitmap까지 read/write.</li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① <b>최대 파일 크기 계산</b>(direct+single/double/triple indirect 유도, 빈출!) ② 특정 offset의 블록이 direct냐 indirect냐 + 위치 계산 ③ 할당 방식 5종 장단점 매칭/O·X ④ FAT vs Indexed 차이 ⑤ VSFS 레이아웃 블록 순서 ⑥ read/write path에서 접근되는 블록 순서·"왜 foo inode를 write?" 서술 ⑦ directory entry 구조·권한 위치 함정.</p>
+</div>
+
+<!-- ============ 1. on-disk 레이아웃 ============ -->
+<section id="layout">
+  <h2><span class="ic">①</span> VSFS On-disk 레이아웃 — 블록을 어떻게 나누나</h2>
+  <div class="sec-lead">"Very Simple File System". disk를 <b>4KB block</b>으로 나누고, 대부분은 user data, 일부는 file system metadata로 예약한다. block size는 sector size(512B)의 배수.</div>
+
+  <div class="box def"><span class="bl"></span>VSFS는 disk(예: 64블록)를 5개 영역으로 나눈다 — <b>① Superblock</b>(FS 전체 metadata) <b>② inode bitmap</b>(어느 inode가 free/in-use) <b>③ data bitmap</b>(어느 data block이 free/in-use) <b>④ inode table</b>(파일별 metadata 모음) <b>⑤ data region</b>(실제 사용자 데이터). 순서를 외워라.</div>
+
+  <figure>
+  <svg viewBox="0 0 760 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <text x="20" y="22" font-size="13" font-weight="700" fill="#1f2733">block #: 0 → 63 (64 blocks × 4KB)</text>
+    <!-- row 1: blocks 0-15 -->
+    <g text-anchor="middle">
+      <!-- block 0..7 = S i d I I I I I -->
+      <rect x="20" y="36" width="44" height="40" fill="#f1ecfe" stroke="#5f3dc4" stroke-width="1.6"/><text x="42" y="55" font-weight="700" fill="#5235a8">S</text><text x="42" y="70" font-size="9.5" fill="#5235a8">super</text>
+      <rect x="64" y="36" width="44" height="40" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.6"/><text x="86" y="55" font-weight="700" fill="#28409b">i</text><text x="86" y="70" font-size="9" fill="#28409b">inode bmp</text>
+      <rect x="108" y="36" width="44" height="40" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.6"/><text x="130" y="55" font-weight="700" fill="#2b8a3e">d</text><text x="130" y="70" font-size="9" fill="#2b8a3e">data bmp</text>
+      <!-- I (inode table) blocks 3..7 -->
+      <rect x="152" y="36" width="44" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/><text x="174" y="60" font-weight="700" fill="#b5510a">I</text>
+      <rect x="196" y="36" width="44" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/><text x="218" y="60" font-weight="700" fill="#b5510a">I</text>
+      <rect x="240" y="36" width="44" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/><text x="262" y="60" font-weight="700" fill="#b5510a">I</text>
+      <rect x="284" y="36" width="44" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/><text x="306" y="60" font-weight="700" fill="#b5510a">I</text>
+      <rect x="328" y="36" width="44" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/><text x="350" y="60" font-weight="700" fill="#b5510a">I</text>
+      <!-- D data blocks 8..15 -->
+      <g fill="#fff" stroke="#94a3b8">
+        <rect x="372" y="36" width="44" height="40"/><rect x="416" y="36" width="44" height="40"/><rect x="460" y="36" width="44" height="40"/><rect x="504" y="36" width="44" height="40"/>
+        <rect x="548" y="36" width="44" height="40"/><rect x="592" y="36" width="44" height="40"/><rect x="636" y="36" width="44" height="40"/><rect x="680" y="36" width="44" height="40"/>
+      </g>
+      <g fill="#46505f" font-weight="700"><text x="394" y="61">D</text><text x="438" y="61">D</text><text x="482" y="61">D</text><text x="526" y="61">D</text><text x="570" y="61">D</text><text x="614" y="61">D</text><text x="658" y="61">D</text><text x="702" y="61">D</text></g>
+      <text x="20" y="90" text-anchor="start" font-size="10" fill="#94a3b8">0</text><text x="724" y="90" text-anchor="end" font-size="10" fill="#94a3b8">15</text>
+      <!-- row 2: blocks 16-31 all data -->
+      <g fill="#fff" stroke="#94a3b8">
+        <rect x="20" y="108" width="44" height="40"/><rect x="64" y="108" width="44" height="40"/><rect x="108" y="108" width="44" height="40"/><rect x="152" y="108" width="44" height="40"/>
+        <rect x="196" y="108" width="44" height="40"/><rect x="240" y="108" width="44" height="40"/><rect x="284" y="108" width="44" height="40"/><rect x="328" y="108" width="44" height="40"/>
+        <rect x="372" y="108" width="44" height="40"/><rect x="416" y="108" width="44" height="40"/><rect x="460" y="108" width="44" height="40"/><rect x="504" y="108" width="44" height="40"/>
+        <rect x="548" y="108" width="44" height="40"/><rect x="592" y="108" width="44" height="40"/><rect x="636" y="108" width="44" height="40"/><rect x="680" y="108" width="44" height="40"/>
+      </g>
+      <g fill="#46505f" font-weight="700"><text x="42" y="133">D</text><text x="86" y="133">D</text><text x="130" y="133">D</text><text x="174" y="133">D</text><text x="218" y="133">D</text><text x="262" y="133">D</text><text x="306" y="133">D</text><text x="350" y="133">D</text><text x="394" y="133">D</text><text x="438" y="133">D</text><text x="482" y="133">D</text><text x="526" y="133">D</text><text x="570" y="133">D</text><text x="614" y="133">D</text><text x="658" y="133">D</text><text x="702" y="133">D</text></g>
+      <text x="20" y="162" text-anchor="start" font-size="10" fill="#94a3b8">16</text><text x="724" y="162" text-anchor="end" font-size="10" fill="#94a3b8">31 … (data region 계속)</text>
+    </g>
+    <!-- legend -->
+    <g font-size="11.5" text-anchor="start">
+      <rect x="20" y="186" width="16" height="16" fill="#f1ecfe" stroke="#5f3dc4"/><text x="42" y="199" fill="#1f2733">S = Superblock (블록 0): FS type·block size·총 블록수·inode 수…</text>
+      <rect x="20" y="208" width="16" height="16" fill="#eaf0ff" stroke="#3a5bd9"/><text x="42" y="221" fill="#1f2733">i = inode bitmap · d = data bitmap (각 1블록 = 4096개까지 표시)</text>
+      <rect x="430" y="186" width="16" height="16" fill="#fff4e0" stroke="#f08c00"/><text x="452" y="199" fill="#1f2733">I = inode table (예: 5블록 × 16 = 80 inode = 최대 파일 수)</text>
+      <rect x="430" y="208" width="16" height="16" fill="#fff" stroke="#94a3b8"/><text x="452" y="221" fill="#1f2733">D = data region (대부분의 블록)</text>
+    </g>
+  </svg>
+  <figcaption><b>그림 18-1.</b> VSFS on-disk 레이아웃 — 순서 <b>S → i(inode bmp) → d(data bmp) → I(inode table) → D(data region)</b>. bitmap 1블록은 4096개 block/inode를 표시할 수 있고, inode table 5블록(256B inode면 16개/블록)이면 최대 80개 파일.</figcaption>
+  </figure>
+
+  <div class="grid2">
+    <div class="box key"><span class="bl"></span><b>Superblock</b>: file system 전체 metadata — FS type, block size, 총 블록 수, inode 수, bitmap 블록 개수 등. <b>root 디렉터리의 inode 위치도 여기서 미리 알 수 있다</b>(open 시 출발점).</div>
+    <div class="box key"><span class="bl"></span><b>Bitmap</b>: 각 비트가 해당 block/inode가 <b>free(0)/in-use(1)</b>인지 표시. bitmap 1블록(4KB=32768비트)이면 최대 4096 block/inode까지 관리(슬라이드 표기). free space 관리의 핵심 자료구조.</div>
+  </div>
+</section>
+
+<!-- ============ 2. inode ============ -->
+<section id="inode">
+  <h2><span class="ic">②</span> inode — 파일 1개의 metadata</h2>
+  <div class="sec-lead">inode = index node. 파일 하나마다 1개, 고정 크기(보통 128B~256B). 안에 mode·owner·size·timestamp 등 metadata + <b>데이터 블록이 disk 어디에 있는지의 매핑</b>이 들어간다.</div>
+
+  <div class="box def"><span class="bl"></span><b>inode 구조</b>: ① 일반 metadata(mode/permission, owner, size, a-time/m-time/c-time 등) + ② <b>data block mapping</b>(direct pointers + indirect pointer). 256B inode면 4KB 블록에 <b>16개</b>, inode table 5블록이면 inode 80개 → <b>최대 파일 개수 = inode 개수</b>.</div>
+
+  <div class="box prof"><span class="bl"></span>"이게 우리가 아는 <b>Ext2/3/4의 inode</b> 구조랑 거의 같아요. mode, owner, timestamp는 원래 있다 치고, <b>데이터 블록 mapping</b>에 관련된 애들이 밑에 있어요. 학생들이 여기를 제일 헷갈려 해요 — inode 크기(256B)면 metadata 필드 쓰고도 <b>int 4바이트 포인터 여러 개 넣을 공간</b>이 남아요. 그중 12개를 파일의 첫 12개 블록 위치를 저장하는 block pointer로 쓰는 거예요."</div>
+
+  <div class="box trap"><span class="bl"></span><b>핵심 함정:</b> 화살표(block pointer) ≠ 데이터. inode 안의 direct pointer는 <b>"data block의 disk 주소"를 담은 4바이트 정수</b>이고, 실제 data는 그 주소가 가리키는 곳에 있다. "direct pointer 안에 데이터가 들어있다"는 진술은 X.</div>
+
+  <div class="box confuse"><span class="bl"></span><b>음성 vs 슬라이드:</b> 강의 음성에서 direct pointer 개수를 "8개"라고 말한 부분이 있으나, <b>슬라이드 VSFS 표준은 12 direct + 1 single indirect</b>다. 본 정리는 <b>슬라이드 기준(12 + single indirect)</b>으로 통일한다.</div>
+</section>
+
+<!-- ============ 3. 할당 방식 ============ -->
+<section id="alloc">
+  <h2><span class="ic">③</span> 할당 방식(Allocation Strategies) — 파일을 disk block에 매핑하는 법</h2>
+  <div class="sec-lead">"파일의 logical block ↔ disk physical block" 매핑 문제. 5가지 평가 기준으로 비교한다 — ① <b>외부 단편화</b> ② <b>파일 grow 용이성</b> ③ <b>sequential access 성능</b> ④ <b>random access 속도</b> ⑤ <b>metadata overhead</b>.</div>
+
+  <h3>Contiguous Allocation — 연속 블록</h3>
+  <div class="box def"><span class="bl"></span>파일을 disk에 <b>연속된 블록</b>에 할당. metadata = <b>&lt;시작 블록#, 길이&gt;</b>. 예: IBM OS/360.</div>
+  <ul>
+    <li><b>random access ⭐:</b> inode로 첫 블록을 알면 거기에 offset만 더하면 끝 → <b>간단한 계산으로 즉시 접근</b>(매우 빠름).</li>
+    <li><b>sequential ⭐:</b> 연속이라 최고. <b>metadata overhead 거의 없음</b>(시작·길이만).</li>
+    <li class="no"><b>치명적 결함 = external fragmentation:</b> 빈 연속 공간이 부족 → 주기적 compaction 필요. 파일이 자라면 <b>통째로 옮겨야</b>(이동 비용 큼).</li>
+  </ul>
+  <div class="box ex"><span class="bl"></span><b>그래서 거의 안 쓰이고,</b> <b>CD-ROM/DVD</b>처럼 한 번 write 후 read만 하는(read 위주) 매체에 적합. 자라지 않으니 단편화 문제가 없음.</div>
+
+  <h3>Linked Allocation — 블록 linked list</h3>
+  <div class="box def"><span class="bl"></span>파일의 데이터 블록을 <b>linked list</b>로. 각 블록 끝 4B에 <b>다음 블록의 LBA(포인터)</b>를 기록. metadata = <b>&lt;시작 블록#&gt;</b>만.</div>
+  <div class="box prof"><span class="bl"></span>"블록 4KB 안에 데이터를 저장하고, 제일 끝 4B에 다음 블록의 LBA를 써요. 포인터가 별게 아니죠. 이렇게 하나씩 pointing해서 next block으로 점프 점프 뛰는 거예요. 시작 주소만 있으면 돼요."</div>
+  <ul>
+    <li><b>장점:</b> 외부 단편화 없음, 파일이 <b>아주 쉽게 grow</b>(블록 하나 붙여 link만 연결).</li>
+    <li class="no"><b>random access 최악:</b> n번째 블록을 찾으려면 <b>앞 블록을 전부 disk에서 읽어가며</b> 포인터를 따라가야 함.</li>
+    <li class="no"><b>포인터가 데이터 블록 안에 embedding</b> → 그 4B가 깨지면 <b>그 뒤 파일 전체를 잃음</b>(fragile). sequential은 layout 의존적.</li>
+  </ul>
+
+  <h3>FAT (File Allocation Table) — linked의 포인터를 별도 테이블로</h3>
+  <div class="box def"><span class="bl"></span>Linked allocation의 변종. linked-list 포인터를 <b>데이터 블록 안이 아니라 별도의 on-disk 테이블(FAT)</b>에 모은다. FAT의 <b>i번째 엔트리 = 블록 i의 next block 번호</b>(끝이면 <b>-1</b>). 예: MS-DOS, Windows(FAT12/16/32), 대부분의 USB.</div>
+  <figure>
+  <svg viewBox="0 0 720 210" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <text x="20" y="22" font-size="13" font-weight="700" fill="#b5510a">FAT: 각 엔트리 = 그 블록의 next block #  (-1 = 파일 끝)</text>
+    <!-- block numbers row -->
+    <g text-anchor="middle">
+      <g font-size="10.5" fill="#94a3b8">
+        <text x="60" y="48">18</text><text x="104" y="48">19</text><text x="148" y="48">20</text><text x="192" y="48">21</text><text x="236" y="48">22</text><text x="280" y="48">23</text>
+      </g>
+      <!-- FAT cells -->
+      <rect x="40" y="54" width="40" height="34" fill="#fff4e0" stroke="#f08c00"/><text x="60" y="76" font-weight="700" fill="#b5510a">19</text>
+      <rect x="84" y="54" width="40" height="34" fill="#fff4e0" stroke="#f08c00"/><text x="104" y="76" font-weight="700" fill="#b5510a">20</text>
+      <rect x="128" y="54" width="40" height="34" fill="#fff4e0" stroke="#f08c00"/><text x="148" y="76" font-weight="700" fill="#c92a2a">-1</text>
+      <rect x="172" y="54" width="40" height="34" fill="#fff" stroke="#c79a52"/><text x="192" y="76" fill="#46505f">0</text>
+      <rect x="216" y="54" width="40" height="34" fill="#fff" stroke="#c79a52"/><text x="236" y="76" fill="#46505f">0</text>
+      <rect x="260" y="54" width="40" height="34" fill="#fff" stroke="#c79a52"/><text x="280" y="76" fill="#46505f">0</text>
+    </g>
+    <text x="40" y="110" font-size="11.5" fill="#1f2733">A의 시작=18 → FAT[18]=19 → FAT[19]=20 → FAT[20]=-1 (끝). 블록 체인 = 18,19,20</text>
+    <!-- key points -->
+    <g font-size="12">
+      <rect x="40" y="128" width="640" height="64" rx="8" fill="#e8f8ec" stroke="#2f9e44"/>
+      <text x="55" y="148" fill="#2b8a3e" font-weight="700">FAT가 Linked의 문제를 푸는 법:</text>
+      <text x="55" y="167" fill="#1f2733">• FAT는 작아서 <tspan font-weight="700">메모리에 caching</tspan> → 체인을 메모리에서 따라감 = disk read 없이 random access 빠름</text>
+      <text x="55" y="185" fill="#1f2733">• 포인터가 데이터 블록 밖(FAT)에 있어 <tspan font-weight="700">덜 fragile</tspan>; FAT를 2벌 중복 보관해 복원 가능</text>
+    </g>
+  </svg>
+  <figcaption><b>그림 18-2.</b> FAT는 next-block 포인터를 별도 테이블에 모은다. Linked와 달리 <b>메모리 caching으로 random access가 빨라지고</b>, 포인터가 데이터에서 분리돼 덜 취약하다.</figcaption>
+  </figure>
+  <div class="box prof"><span class="bl"></span>"FAT 엔트리 하나가 <b>32비트</b>로 고정이라(FAT32), 그 숫자로 표현 못 하는 더 큰 것은 support 못 해요. scalability 한계가 거기서 와요."</div>
+
+  <h3>Indexed Allocation — 포인터 array(index block)</h3>
+  <div class="box def"><span class="bl"></span>파일마다 <b>block pointer의 array</b>를 한 블록(index block)에 저장. array[i] = 파일의 i번째 logical 블록이 있는 disk 위치. <b>linked list가 아니라 random mapping</b>.</div>
+  <div class="box ex"><span class="bl"></span><b>예(슬라이드):</b> zip 파일의 inode=19(index block 19). 19번 블록을 읽으면 "1번째=disk 2, 2번째=2, 3번째=1, 4번째=10, 5번째=25, 6번째부터=-1(끝)" 식으로 데이터 블록 번호가 순서대로 적혀 있음.</div>
+  <ul>
+    <li><b>장점:</b> 외부 단편화 없음, grow 쉬움(-1을 새 블록으로 교체), random access 지원.</li>
+    <li class="no"><b>metadata overhead 큼:</b> 작은 파일도 index block 4KB를 통째로 차지 → <b>대부분 비어 낭비</b>(대부분 파일은 작다).</li>
+    <li class="no">index block 하나가 다 차면 더 큰 파일을 못 담음(기본 버전 한계) → multi-level로 발전. index block을 먼저 1회 disk read해야 데이터 위치 파악.</li>
+  </ul>
+
+  <h3>Extent-based Allocation — 연속 영역(extent) + 트리</h3>
+  <div class="box def"><span class="bl"></span>파일을 <b>여러 개의 연속 영역(extent)</b>으로 할당하고, extent들을 <b>B+tree</b> 같은 multi-level tree로 관리. leaf = <b>&lt;시작 블록#, extent 크기&gt;</b>. 예: <b>Linux Ext4</b>(현대 표준).</div>
+  <div class="box note"><span class="bl"></span>적당한 외부 단편화, 좋은 sequential 성능, random은 약간의 계산 필요, metadata overhead 작음. "자료구조에서 배운 B-tree가 실제로 쓰이는 곳."</div>
+
+  <h3>📊 할당 방식 5종 비교표(시험 빈출)</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>방식</th><th>metadata</th><th>외부 단편화</th><th>grow</th><th>sequential</th><th>random access</th><th>metadata overhead / 특이점</th></tr>
+    <tr>
+      <td><b>Contiguous</b></td><td>&lt;시작#, 길이&gt;</td><td class="no">최악(compaction 필요)</td><td class="no">옮겨야 함</td><td class="ok">최고</td><td class="ok">빠름(시작+offset)</td><td class="ok">거의 없음 · CD/DVD용</td>
+    </tr>
+    <tr>
+      <td><b>Linked</b></td><td>&lt;시작#&gt;</td><td class="ok">없음</td><td class="ok">매우 쉬움</td><td>layout 의존</td><td class="no">최악(앞을 다 read)</td><td class="ok">작으나 포인터 깨지면 파일 손실(fragile)</td>
+    </tr>
+    <tr>
+      <td><b>FAT</b></td><td>&lt;시작#&gt; + FAT</td><td class="ok">없음</td><td class="ok">쉬움</td><td>layout 의존</td><td class="ok">빠름(FAT 메모리 caching)</td><td>FAT 크기 ↑; 엔트리 고정(32b)→scalability 한계; 중복 보관 가능</td>
+    </tr>
+    <tr>
+      <td><b>Indexed</b></td><td>포인터 array(index block)</td><td class="ok">없음</td><td class="ok">쉬움(-1 교체)</td><td>layout 의존</td><td class="ok">지원</td><td class="no">큼(작은 파일이 4KB index block 낭비)</td>
+    </tr>
+    <tr>
+      <td><b>Multi-level index</b> ★</td><td>direct + indirect 포인터</td><td class="ok">없음</td><td class="ok">쉬움(필요시 indirect 추가)</td><td>layout 의존</td><td class="ok">지원(큰 파일은 indirect read)</td><td class="ok"><b>작음</b>(필요한 만큼만 할당) · <b>xv6·Ext2/3·FFS</b></td>
+    </tr>
+    <tr>
+      <td><b>Extent (B+tree)</b></td><td>extent 트리(&lt;시작#, 크기&gt;)</td><td>적당</td><td class="ok">쉬움</td><td class="ok">좋음</td><td>약간 계산</td><td class="ok">작음 · <b>Ext4</b></td>
+    </tr>
+  </table></div>
+</section>
+
+<!-- ============ 4. Multi-level Indexing ============ -->
+<section id="multi">
+  <h2><span class="ic">④</span> Multi-level Indexing — 현대 FS·xv6의 inode 매핑</h2>
+  <div class="sec-lead">Indexed allocation의 변종. index를 한 층 array로 끝내지 않고 <b>direct → single → double → triple indirect</b>로 <b>계층화</b>(B-tree/radix tree처럼). xv6도 이 구조. <b>교수님이 가장 오래 설명한 핵심.</b></div>
+
+  <div class="box def"><span class="bl"></span><b>inode의 매핑 필드</b> = <b>적은 수의 direct pointer + indirect pointer(들)</b>. 데이터 블록을 가리키는 포인터 계층을 <b>필요할 때 동적으로</b> 할당. 예: Unix FFS, Linux Ext2/3.</div>
+
+  <div class="grid2">
+    <div class="box key"><span class="bl"></span><b>Direct pointer</b>: inode 안에 직접 들어있는 block pointer. VSFS는 <b>12개</b> → 파일의 0~11번 블록을 indirection 없이 바로 찾음. 작은 파일은 여기서 끝.</div>
+    <div class="box key"><span class="bl"></span><b>Single indirect</b>: 한 번 더 거치는 블록. 그 4KB 블록 안에 4B 포인터 <b>1024개</b> → 추가로 1024개 데이터 블록(블록 12~1035)을 가리킴.</div>
+  </div>
+
+  <figure>
+  <svg viewBox="0 0 760 380" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- inode box -->
+    <rect x="20" y="40" width="170" height="300" rx="10" fill="#f1ecfe" stroke="#5f3dc4" stroke-width="2"/>
+    <text x="105" y="32" text-anchor="middle" font-size="13" font-weight="700" fill="#5235a8">inode (256B)</text>
+    <rect x="34" y="52" width="142" height="34" fill="#fff" stroke="#b39ddb"/><text x="105" y="73" text-anchor="middle" font-size="10.5" fill="#5235a8">mode·owner·size·time…</text>
+    <!-- 12 direct -->
+    <g font-size="10" text-anchor="middle">
+      <rect x="34" y="92" width="142" height="120" fill="#eaf0ff" stroke="#3a5bd9"/>
+      <text x="105" y="106" font-weight="700" fill="#28409b">12 direct pointers</text>
+      <text x="105" y="122" fill="#28409b">ptr[0] → data block 0</text>
+      <text x="105" y="137" fill="#28409b">ptr[1] → data block 1</text>
+      <text x="105" y="152" fill="#46505f">⋮</text>
+      <text x="105" y="170" fill="#28409b">ptr[11] → data block 11</text>
+      <text x="105" y="195" fill="#46505f" font-size="9.5">→ 작은 파일은 여기서 끝</text>
+    </g>
+    <!-- indirect ptrs -->
+    <rect x="34" y="218" width="142" height="26" fill="#e8f8ec" stroke="#2f9e44"/><text x="105" y="235" text-anchor="middle" font-size="10" font-weight="700" fill="#2b8a3e">single indirect ptr</text>
+    <rect x="34" y="248" width="142" height="26" fill="#fff4e0" stroke="#f08c00"/><text x="105" y="265" text-anchor="middle" font-size="10" font-weight="700" fill="#b5510a">double indirect ptr</text>
+    <rect x="34" y="278" width="142" height="26" fill="#fdecec" stroke="#e03131"/><text x="105" y="295" text-anchor="middle" font-size="10" font-weight="700" fill="#c92a2a">triple indirect ptr</text>
+    <text x="105" y="324" text-anchor="middle" font-size="9.5" fill="#46505f">(VSFS=single만, 음영=일반론)</text>
+
+    <defs><marker id="aa" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker>
+    <marker id="ab" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#f08c00"/></marker></defs>
+
+    <!-- single indirect block -->
+    <line x1="176" y1="231" x2="250" y2="120" stroke="#2f9e44" stroke-width="2" marker-end="url(#aa)"/>
+    <rect x="250" y="92" width="120" height="120" rx="7" fill="#e8f8ec" stroke="#2f9e44"/>
+    <text x="310" y="84" text-anchor="middle" font-size="11" font-weight="700" fill="#2b8a3e">single indirect</text>
+    <text x="310" y="106" text-anchor="middle" font-size="10" fill="#2b8a3e">4KB block</text>
+    <text x="310" y="124" text-anchor="middle" font-size="11" font-weight="700" fill="#2b8a3e">1024 ptr</text>
+    <text x="310" y="142" text-anchor="middle" font-size="9.5" fill="#46505f">(4KB ÷ 4B)</text>
+    <text x="310" y="166" text-anchor="middle" font-size="10" fill="#2b8a3e">→ data 12~1035</text>
+    <text x="310" y="186" text-anchor="middle" font-size="9.5" fill="#46505f">1024 data blocks</text>
+
+    <!-- double indirect -->
+    <line x1="176" y1="261" x2="430" y2="245" stroke="#f08c00" stroke-width="2" marker-end="url(#ab)"/>
+    <rect x="430" y="225" width="100" height="50" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="480" y="246" text-anchor="middle" font-size="10" font-weight="700" fill="#b5510a">double ind.</text><text x="480" y="262" text-anchor="middle" font-size="9.5" fill="#b5510a">1024 ptr →</text>
+    <g font-size="9.5" text-anchor="middle">
+      <rect x="560" y="200" width="80" height="24" fill="#e8f8ec" stroke="#2f9e44"/><text x="600" y="216" fill="#2b8a3e">1024 ptr</text>
+      <rect x="560" y="230" width="80" height="24" fill="#e8f8ec" stroke="#2f9e44"/><text x="600" y="246" fill="#2b8a3e">1024 ptr</text>
+      <rect x="560" y="260" width="80" height="24" fill="#e8f8ec" stroke="#2f9e44"/><text x="600" y="276" fill="#46505f">⋮ (1024개)</text>
+    </g>
+    <line x1="530" y1="250" x2="558" y2="212" stroke="#f08c00" stroke-width="1.4"/>
+    <line x1="530" y1="250" x2="558" y2="242" stroke="#f08c00" stroke-width="1.4"/>
+    <text x="600" y="304" text-anchor="middle" font-size="9.5" fill="#b5510a">→ 1024² data blocks</text>
+
+    <!-- triple note -->
+    <text x="430" y="330" font-size="10.5" fill="#c92a2a">triple indirect: 1024×1024×1024 data blocks (3단계 indirection)</text>
+    <text x="430" y="348" font-size="10.5" fill="#46505f">indirection 1회당 disk read 1회 추가 → indirect block은 메모리 caching</text>
+  </svg>
+  <figcaption><b>그림 18-3.</b> Multi-level addressing. <b>12 direct</b>(블록 0~11) + <b>single indirect</b>(1024개, 12~1035) + double(1024²) + triple(1024³). VSFS는 12+single만 사용. 한 단계 indirection마다 disk read가 1회 추가되므로 indirect block은 메모리에 caching.</figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span><b>(교수 강조 — 왜 multi-level이 작은 파일·큰 파일 모두에 좋은가)</b> "Indexed의 문제가 'metadata overhead가 크다'였죠? 여기선 안 커요. 왜냐면 <b>파일이 작을 땐 indirect block을 할당할 필요가 없어요</b> — direct에서 끝나니까. 파일이 커지면서 <b>필요한 만큼만</b> indirect를 점점 할당해요. 더 크면 double을 쓰고. 그래서 metadata 공간 낭비가 상대적으로 작아요. 필요한 만큼만 쓰니까."</div>
+  <div class="box key"><span class="bl"></span><b>한 줄 요약:</b> 작은 파일(대부분) → direct만 → metadata 거의 0. 큰 파일(드묾) → indirect 추가 → 큰 파일도 표현 가능. <b>"흔한 경우(작은 파일)를 빠르게, 드문 경우(큰 파일)도 가능하게"</b>가 multi-level의 설계 철학.</div>
+</section>
+
+<!-- ============ 5. 최대 파일 크기 ============ -->
+<section id="maxsize">
+  <h2><span class="ic">⑤</span> 최대 파일 크기 계산 (빈출 계산!)</h2>
+  <div class="sec-lead"><b>교수님이 시험에 자주 낸다고 명시:</b> "direct pointer N개, single/double/triple indirect를 각각 하나씩 쓸 때 최대 파일 크기는?" 유도 과정을 손으로 쓸 수 있어야 한다.</div>
+
+  <div class="formula"><b>한 블록당 포인터 수 P</b> = block size ÷ pointer size = 4KB ÷ 4B = <b>1024</b>
+<b>최대 파일 크기</b> = (가리킬 수 있는 총 data block 수) × block size
+  = [ #direct  +  1×P  +  1×P²  +  1×P³ ] × block size
+  · single indirect 1개 → P 블록
+  · double indirect 1개 → P² 블록
+  · triple indirect 1개 → P³ 블록</div>
+
+  <figure>
+  <svg viewBox="0 0 740 230" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <text x="20" y="24" font-size="13" font-weight="700" fill="#5235a8">VSFS (xv6): 12 direct + 1 single indirect, P=1024, block=4KB</text>
+    <!-- direct -->
+    <rect x="30" y="44" width="200" height="60" rx="8" fill="#eaf0ff" stroke="#3a5bd9"/>
+    <text x="130" y="66" text-anchor="middle" font-weight="700" fill="#28409b">12 direct</text>
+    <text x="130" y="86" text-anchor="middle" fill="#28409b">= 12 blocks</text>
+    <text x="130" y="100" text-anchor="middle" font-size="10.5" fill="#46505f">12 × 4KB = 48KB</text>
+    <text x="245" y="80" font-size="20" fill="#46505f">+</text>
+    <!-- single -->
+    <rect x="270" y="44" width="220" height="60" rx="8" fill="#e8f8ec" stroke="#2f9e44"/>
+    <text x="380" y="66" text-anchor="middle" font-weight="700" fill="#2b8a3e">1 single indirect</text>
+    <text x="380" y="86" text-anchor="middle" fill="#2b8a3e">= 1024 blocks</text>
+    <text x="380" y="100" text-anchor="middle" font-size="10.5" fill="#46505f">1024 × 4KB = 4096KB</text>
+    <text x="505" y="80" font-size="20" fill="#46505f">=</text>
+    <!-- result -->
+    <rect x="530" y="44" width="190" height="60" rx="8" fill="#f1ecfe" stroke="#5f3dc4" stroke-width="2"/>
+    <text x="625" y="68" text-anchor="middle" font-weight="700" fill="#5235a8">(12+1024)×4KB</text>
+    <text x="625" y="92" text-anchor="middle" font-weight="800" font-size="16" fill="#5235a8">= 4144 KB</text>
+    <!-- general formula extension -->
+    <rect x="30" y="128" width="690" height="84" rx="8" fill="#fff4e0" stroke="#f08c00"/>
+    <text x="45" y="150" font-weight="700" fill="#b5510a">double/triple까지 있다면 (일반론):</text>
+    <text x="45" y="172" fill="#1f2733">single = 1024 blk · double = 1024² = 1,048,576 blk · triple = 1024³ = 1,073,741,824 blk</text>
+    <text x="45" y="194" fill="#1f2733">최대 = (12 + 1024 + 1024² + 1024³) × 4KB ≈ <tspan font-weight="700">4 TB 규모</tspan> (triple indirect가 거의 전부를 차지)</text>
+  </svg>
+  <figcaption><b>그림 18-4.</b> 최대 파일 크기 유도. VSFS는 single까지라 <b>(12+1024)×4KB = 4144KB</b>(=xv6 최대 파일). double/triple을 추가하면 각각 P²·P³ 블록이 더해진다.</figcaption>
+  </figure>
+
+  <div class="box ex"><span class="bl"></span><b>Worked Example 1 — VSFS 최대 파일 크기</b><br>
+  block=4KB, pointer=4B → P = 4096/4 = <b>1024</b>.<br>
+  direct = 12 blocks, single indirect = P = 1024 blocks.<br>
+  총 블록 = 12 + 1024 = 1036 blocks.<br>
+  최대 크기 = 1036 × 4KB = <b>4144 KB</b> (= 약 4.05 MB). ← xv6에서 실제 support하는 최대 파일 크기.</div>
+
+  <div class="box ex"><span class="bl"></span><b>Worked Example 2 — direct 12 + single + double + triple (일반)</b><br>
+  P=1024.<br>
+  · direct: 12<br>
+  · single: 1024<br>
+  · double: 1024² = 1,048,576<br>
+  · triple: 1024³ = 1,073,741,824<br>
+  총 = 12 + 1024 + 1,048,576 + 1,073,741,824 = <b>1,074,791,436 blocks</b><br>
+  최대 = 1,074,791,436 × 4KB ≈ <b>4 TB</b>. (지배항은 triple indirect.)</div>
+
+  <h3>특정 offset의 블록 위치 찾기 (block 주소 계산)</h3>
+  <div class="box key"><span class="bl"></span><b>절차:</b> ① logical block number = ⌊offset ÷ block size⌋ 계산 → ② 그 번호가 어느 구간인지 판정:
+    <ul>
+      <li><b>0 ≤ n ≤ 11</b> → <b>direct[n]</b> (inode에서 바로).</li>
+      <li><b>12 ≤ n ≤ 1035</b> → <b>single indirect</b>. single indirect 블록을 읽어 인덱스 <b>(n − 12)</b>의 포인터 사용.</li>
+      <li><b>1036 ≤ n ≤ 12 + 1024 + 1024² − 1</b> → <b>double indirect</b>. (n−1036)를 1024로 나눠 1차 인덱스, 나머지로 2차 인덱스.</li>
+    </ul>
+  </div>
+  <div class="box ex"><span class="bl"></span><b>Worked Example 3 — offset → 어느 포인터?</b> (block=4KB)<br>
+  (a) offset 5000B → n = ⌊5000/4096⌋ = <b>1</b> → <b>direct[1]</b>.<br>
+  (b) offset 50KB = 51200B → n = ⌊51200/4096⌋ = <b>12</b> → single indirect의 인덱스 <b>12−12 = 0</b> (single indirect 블록 read 1회 추가).<br>
+  (c) offset 4143KB → n = ⌊4143×1024 / 4096⌋ = ⌊4242432/4096⌋ = <b>1035</b> → single indirect 인덱스 <b>1035−12 = 1023</b> (마지막 single indirect 포인터). VSFS의 사실상 마지막 블록.</div>
+</section>
+
+<!-- ============ 6. Directory ============ -->
+<section id="dir">
+  <h2><span class="ic">⑥</span> Directory 표현 — name → inode#</h2>
+  <div class="sec-lead">디렉터리는 <b>특별한 파일</b>이다(inode의 bit로 파일/디렉터리 구분). 내용 = <b>directory entry(d-entry)의 리스트</b>. VSFS는 Ext2처럼 <b>가변 길이 entry의 linear list</b>로 구현.</div>
+
+  <div class="box def"><span class="bl"></span><b>directory entry</b> = <b>&lt;inode number, record length, name length, name&gt;</b>. inode#는 4B 고정이지만 <b>파일 이름은 가변 길이</b>이므로, 길이 필드(record length 2B, name length 1B)를 앞에 둬서 가변 길이를 처리.</div>
+
+  <figure>
+  <svg viewBox="0 0 740 230" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="11.5">
+    <text x="20" y="22" font-size="13" font-weight="700" fill="#1f2733">/dir 디렉터리 파일의 내용 (박스 1칸 = 1바이트)</text>
+    <!-- header -->
+    <g text-anchor="middle" font-size="10.5" fill="#46505f">
+      <text x="70" y="42">inode#</text><text x="150" y="42">rec_len</text><text x="215" y="42">name_len</text><text x="320" y="42">name (가변)</text>
+    </g>
+    <!-- rows: . .. foo (deleted) foobar -->
+    <g text-anchor="middle">
+      <!-- row . -->
+      <rect x="30" y="50" width="80" height="26" fill="#eaf0ff" stroke="#3a5bd9"/><text x="70" y="67" font-weight="700" fill="#28409b">5</text>
+      <rect x="110" y="50" width="70" height="26" fill="#e8f8ec" stroke="#2f9e44"/><text x="145" y="67" fill="#2b8a3e">4</text>
+      <rect x="180" y="50" width="70" height="26" fill="#fff4e0" stroke="#f08c00"/><text x="215" y="67" fill="#b5510a">2</text>
+      <rect x="250" y="50" width="120" height="26" fill="#fff" stroke="#94a3b8"/><text x="310" y="67" fill="#1f2733">. \0 \0 \0</text>
+      <text x="540" y="67" text-anchor="start" font-size="10" fill="#46505f">self → inode 5</text>
+      <!-- row .. -->
+      <rect x="30" y="78" width="80" height="26" fill="#eaf0ff" stroke="#3a5bd9"/><text x="70" y="95" font-weight="700" fill="#28409b">2</text>
+      <rect x="110" y="78" width="70" height="26" fill="#e8f8ec" stroke="#2f9e44"/><text x="145" y="95" fill="#2b8a3e">4</text>
+      <rect x="180" y="78" width="70" height="26" fill="#fff4e0" stroke="#f08c00"/><text x="215" y="95" fill="#b5510a">3</text>
+      <rect x="250" y="78" width="120" height="26" fill="#fff" stroke="#94a3b8"/><text x="310" y="95" fill="#1f2733">.. \0 \0</text>
+      <text x="540" y="95" text-anchor="start" font-size="10" fill="#46505f">parent → inode 2</text>
+      <!-- row foo -->
+      <rect x="30" y="106" width="80" height="26" fill="#eaf0ff" stroke="#3a5bd9"/><text x="70" y="123" font-weight="700" fill="#28409b">12</text>
+      <rect x="110" y="106" width="70" height="26" fill="#e8f8ec" stroke="#2f9e44"/><text x="145" y="123" fill="#2b8a3e">4</text>
+      <rect x="180" y="106" width="70" height="26" fill="#fff4e0" stroke="#f08c00"/><text x="215" y="123" fill="#b5510a">4</text>
+      <rect x="250" y="106" width="120" height="26" fill="#fff" stroke="#94a3b8"/><text x="310" y="123" fill="#1f2733">f o o \0</text>
+      <text x="540" y="123" text-anchor="start" font-size="10" fill="#46505f">foo → inode 12</text>
+      <!-- row deleted -->
+      <rect x="30" y="134" width="80" height="26" fill="#fdecec" stroke="#e03131"/><text x="70" y="151" fill="#c92a2a">0</text>
+      <rect x="110" y="134" width="70" height="26" fill="#fdecec" stroke="#e03131"/><text x="145" y="151" fill="#c92a2a">4</text>
+      <rect x="180" y="134" width="70" height="26" fill="#fdecec" stroke="#e03131"/><text x="215" y="151" fill="#c92a2a">4</text>
+      <rect x="250" y="134" width="120" height="26" fill="#fdecec" stroke="#e03131"/><text x="310" y="151" fill="#c92a2a">b a r \0</text>
+      <text x="540" y="151" text-anchor="start" font-size="10" fill="#c92a2a">inode#=0 = deleted entry</text>
+      <!-- row foobar -->
+      <rect x="30" y="162" width="80" height="26" fill="#eaf0ff" stroke="#3a5bd9"/><text x="70" y="179" font-weight="700" fill="#28409b">24</text>
+      <rect x="110" y="162" width="70" height="26" fill="#e8f8ec" stroke="#2f9e44"/><text x="145" y="179" fill="#2b8a3e">8</text>
+      <rect x="180" y="162" width="70" height="26" fill="#fff4e0" stroke="#f08c00"/><text x="215" y="179" fill="#b5510a">7</text>
+      <rect x="250" y="162" width="180" height="26" fill="#fff" stroke="#94a3b8"/><text x="340" y="179" fill="#1f2733">f o o b a r \0 \0</text>
+      <text x="540" y="179" text-anchor="start" font-size="10" fill="#46505f">긴 이름 → rec_len=8</text>
+    </g>
+    <text x="20" y="212" font-size="10.5" fill="#46505f">읽는 법: 첫 4B=inode#, 다음 2B=record 총 길이(다음 entry로 점프), 1B=name 길이 → name 파싱.</text>
+  </svg>
+  <figcaption><b>그림 18-5.</b> VSFS directory = 가변 길이 d-entry의 linear list. 파일 찾기 = 이름이 일치하는 entry의 <b>inode#</b>를 얻는 것. <b>inode#=0은 삭제된 entry</b>, rec_len으로 가변 이름·재사용을 처리.</figcaption>
+  </figure>
+
+  <div class="box trap"><span class="bl"></span><b>권한 함정(학생 질문):</b> 파일의 실행/읽기/쓰기 <b>권한(permission)은 directory entry에 없다</b>. directory entry는 오직 <b>name → inode#</b> 매핑일 뿐. 권한·소유자·크기·timestamp는 모두 <b>inode</b>에 있다. directory에서 inode#를 찾은 뒤, 그 inode를 읽어야 권한을 안다.</div>
+  <div class="box note"><span class="bl"></span>directory 포맷은 여러 가지: <b>table/linear list</b>(찾기=linear search), <b>tree</b>(정렬→탐색 빠름), <b>hash table</b>(빠름). 큰 디렉터리는 여러 data block을 사용. VSFS는 linear list 채택.</div>
+</section>
+
+<!-- ============ 7. Read I/O Path ============ -->
+<section id="read">
+  <h2><span class="ic">⑦</span> Read I/O Path — /foo/bar 열고 3블록 읽기</h2>
+  <div class="sec-lead">on-disk 구조가 실제 앱 요청에서 어떻게 동작하나. <b>open /foo/bar 후 read 3번</b> 할 때 접근되는 블록을 <b>시간 순서대로</b>. (시험 빈출 서술/순서 문제)</div>
+
+  <div class="box prof"><span class="bl"></span>"open하면 <b>root directory부터</b> 시작해야 돼요. root inode 위치는 <b>superblock에 미리 쓰여 있어요</b>. root inode를 읽으면 root data 위치를 알고, root data에는 foo의 inode# 가 있고, foo inode→foo data→bar의 inode# →bar inode. 이렇게 경로를 한 단계씩 따라가요(path resolution)."</div>
+
+  <figure>
+  <svg viewBox="0 0 760 320" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="11">
+    <!-- columns header -->
+    <g text-anchor="middle" font-size="11" font-weight="700">
+      <text x="120" y="22" fill="#5235a8">root inode</text>
+      <text x="220" y="22" fill="#5235a8">root data</text>
+      <text x="320" y="22" fill="#28409b">foo inode</text>
+      <text x="420" y="22" fill="#28409b">foo data</text>
+      <text x="520" y="22" fill="#2b8a3e">bar inode</text>
+      <text x="640" y="22" fill="#b5510a">bar data</text>
+    </g>
+    <!-- grid columns light -->
+    <g stroke="#eef1f6"><line x1="170" y1="30" x2="170" y2="300"/><line x1="270" y1="30" x2="270" y2="300"/><line x1="370" y1="30" x2="370" y2="300"/><line x1="470" y1="30" x2="470" y2="300"/><line x1="585" y1="30" x2="585" y2="300"/></g>
+    <!-- rows -->
+    <g font-size="10" text-anchor="middle">
+      <!-- open: 6 reads -->
+      <text x="40" y="48" text-anchor="start" font-size="10.5" font-weight="700" fill="#46505f">open</text>
+      <rect x="92" y="38" width="56" height="18" fill="#eaf0ff" stroke="#3a5bd9"/><text x="120" y="51" fill="#28409b">read</text>
+      <rect x="192" y="58" width="56" height="18" fill="#eaf0ff" stroke="#3a5bd9"/><text x="220" y="71" fill="#28409b">read</text>
+      <rect x="292" y="78" width="56" height="18" fill="#eaf0ff" stroke="#3a5bd9"/><text x="320" y="91" fill="#28409b">read</text>
+      <rect x="392" y="98" width="56" height="18" fill="#eaf0ff" stroke="#3a5bd9"/><text x="420" y="111" fill="#28409b">read</text>
+      <rect x="492" y="118" width="56" height="18" fill="#eaf0ff" stroke="#3a5bd9"/><text x="520" y="131" fill="#28409b">read</text>
+      <line x1="40" y1="144" x2="700" y2="144" stroke="#cdd5e0" stroke-dasharray="3 3"/>
+      <!-- read 1 -->
+      <text x="40" y="166" text-anchor="start" font-size="10.5" font-weight="700" fill="#46505f">read[0]</text>
+      <rect x="492" y="156" width="56" height="18" fill="#e8f8ec" stroke="#2f9e44"/><text x="520" y="169" fill="#2b8a3e">read</text>
+      <rect x="612" y="156" width="56" height="18" fill="#fff" stroke="#94a3b8"/><text x="640" y="169" fill="#46505f">read</text>
+      <rect x="492" y="176" width="56" height="18" fill="#fdecec" stroke="#e03131"/><text x="520" y="189" fill="#c92a2a">write</text>
+      <line x1="40" y1="200" x2="700" y2="200" stroke="#cdd5e0" stroke-dasharray="3 3"/>
+      <!-- read 2 -->
+      <text x="40" y="222" text-anchor="start" font-size="10.5" font-weight="700" fill="#46505f">read[1]</text>
+      <rect x="492" y="212" width="56" height="18" fill="#e8f8ec" stroke="#2f9e44"/><text x="520" y="225" fill="#2b8a3e">read</text>
+      <rect x="612" y="212" width="56" height="18" fill="#fff" stroke="#94a3b8"/><text x="640" y="225" fill="#46505f">read</text>
+      <rect x="492" y="232" width="56" height="18" fill="#fdecec" stroke="#e03131"/><text x="520" y="245" fill="#c92a2a">write</text>
+      <line x1="40" y1="256" x2="700" y2="256" stroke="#cdd5e0" stroke-dasharray="3 3"/>
+      <!-- read 3 -->
+      <text x="40" y="278" text-anchor="start" font-size="10.5" font-weight="700" fill="#46505f">read[2]</text>
+      <rect x="492" y="268" width="56" height="18" fill="#e8f8ec" stroke="#2f9e44"/><text x="520" y="281" fill="#2b8a3e">read</text>
+      <rect x="612" y="268" width="56" height="18" fill="#fff" stroke="#94a3b8"/><text x="640" y="281" fill="#46505f">read</text>
+      <rect x="492" y="288" width="56" height="18" fill="#fdecec" stroke="#e03131"/><text x="520" y="301" fill="#c92a2a">write</text>
+    </g>
+  </svg>
+  <figcaption><b>그림 18-6.</b> open=경로를 따라 inode/data를 차례로 read(root inode→root data→foo inode→foo data→bar inode). 각 read마다 <b>bar inode read</b>(블록 매핑 찾기) + <b>bar data read</b> + <b>bar inode write</b>(a-time 갱신). 초록=data 접근, 빨강=write.</figcaption>
+  </figure>
+
+  <div class="box key"><span class="bl"></span><b>각 read의 3단계:</b> ① <b>inode read</b> — 그 read offset에 해당하는 데이터 블록 매핑을 찾으려고. ② <b>data block read</b>. ③ <b>inode write</b> — <b>a-time(last access time)</b>이 바뀌므로 inode를 갱신. 그래서 read인데도 inode write가 발생한다(함정).</div>
+</section>
+
+<!-- ============ 8. Write I/O Path ============ -->
+<section id="write">
+  <h2><span class="ic">⑧</span> Write I/O Path — delayed write & /foo/bar 생성+3블록 쓰기</h2>
+  <div class="sec-lead">write는 곧장 disk로 안 간다. <b>page cache(buffer cache)에 buffering</b>되었다가 나중에 disk로 flush → <b>delayed write</b>.</div>
+
+  <div class="box def"><span class="bl"></span><b>Delayed write</b>: write 데이터를 OS 메모리(page cache)에 먼저 써두고 빨리 반환. 나중에 <b>주기적 flush</b>나 <b>fsync()</b>로 disk에 내림.</div>
+  <div class="box prof"><span class="bl"></span>"왜 write를 delay하나? disk가 느려서. 매번 synchronous하게 disk write하면 성능 손해. buffer cache에 buffering하고 빨리 끝내요. (단점은 crash 시 안정성 문제 — 다음 단원 crash consistency.)"</div>
+
+  <h3>create /foo/bar + write 3블록 — 접근 블록(시간순)</h3>
+  <ol>
+    <li><b>경로 탐색</b>(read와 동일): root inode → root data → foo inode → foo data read.</li>
+    <li><b>새 inode 할당</b>: <b>inode bitmap read</b>(빈 inode 찾기) → <b>inode bitmap write</b>(해당 비트 set).</li>
+    <li><b>디렉터리 entry 추가</b>: <b>foo data write</b>("bar, inode#" entry 추가).</li>
+    <li><b>새 파일 inode 초기화</b>: <b>bar inode read → bar inode write</b>(내용 초기화).</li>
+    <li><b>foo inode write</b>: foo 디렉터리 파일의 내용이 바뀌었으니 <b>m-time(modify time) 갱신</b>.</li>
+    <li><b>3블록 append</b>(write 1회마다 반복): <b>bar inode read</b> → <b>data bitmap read</b>(빈 데이터 블록 찾기) → <b>data bitmap write</b> → <b>data block write</b> → <b>bar inode write</b>(새 블록 매핑·크기 갱신).</li>
+  </ol>
+
+  <div class="box prof"><span class="bl"></span><b>(교수 강조 — "왜 foo inode를 write하나?" 학생 질문)</b> "찾아가는 건 foo의 <b>data(directory entry)</b>에 bar가 있으면 되잖아. 그런데 foo의 <b>inode</b>를 왜 또 write하냐? → <b>foo라는 디렉터리 파일의 내용(directory entry)이 바뀌었으니까</b>, 그 변경 사실을 foo의 inode에 <b>m-time(modify time) update</b>로 반영해야 해요. data가 바뀌면 그 파일(=foo 디렉터리)의 inode metadata도 갱신되는 것."</div>
+
+  <div class="box ex"><span class="bl"></span><b>append 1회의 정형 패턴:</b> inode read → data bitmap read → data bitmap write → data block write → inode write. <b>write할 때마다 새 블록을 할당</b>하므로 매번 data bitmap을 read/write하고 data block을 새로 쓴다.</div>
+
+  <div class="box note"><span class="bl"></span><b>read vs write/create 접근 차이:</b> read는 inode/data만 건드리지만, <b>create·append는 inode bitmap·data bitmap까지</b> read/write한다(free space 관리). 이것이 시험에서 "create 시 접근되는 블록을 모두 고르라"의 핵심.</div>
+</section>
+
+<!-- ============ xv6 연결 ============ -->
+<section id="xv6">
+  <h2><span class="ic">🧩</span> xv6와의 연결</h2>
+  <p>xv6의 파일 시스템이 바로 이 <b>VSFS</b> 구조다 — superblock·inode/data bitmap·inode table·data region 레이아웃, <b>12 direct + 1 single indirect</b> inode(최대 파일 <b>4144KB</b>), 가변 길이 directory entry, 그리고 위 read/write path. 본 챕터의 <em>레이아웃·multi-level index·최대 파일 크기·I/O path</em>가 그대로 출제 포인트.</p>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[순서 암기]</b> VSFS 레이아웃 = <b>Superblock → inode bitmap → data bitmap → inode table → data region</b>. bitmap 1블록 = 4096개 표시. inode 256B → 16개/블록.</li>
+    <li><b>[계산·빈출]</b> 최대 파일 크기 = (#direct + P + P² + P³)×block size, <b>P = block/pointer = 4KB/4B = 1024</b>. VSFS = (12+1024)×4KB = <b>4144KB</b>. 유도 과정을 쓸 것.</li>
+    <li><b>[계산]</b> offset → logical block n = ⌊offset/blocksize⌋ → 0~11=direct / 12~1035=single indirect(인덱스 n−12) / 그 이상=double·triple.</li>
+    <li><b>[매칭·O/X]</b> 할당 5종 장단점: Contiguous=random빠름·외부단편화최악 / Linked=단편화X·random최악·포인터fragile / FAT=메모리caching으로 random빠름·엔트리고정(scalability한계) / Indexed=작은파일 metadata낭비 / Multi-level=작은파일은 direct만→낭비적음·큰파일도 지원 / Extent=Ext4·B+tree.</li>
+    <li><b>[O/X 함정]</b> FAT vs Indexed: FAT는 <b>linked의 포인터를 별도 테이블에</b>(체인 추적), Indexed는 <b>한 블록에 포인터 array</b>(직접 매핑). 혼동 주의.</li>
+    <li><b>[서술]</b> multi-level index가 작은 파일·큰 파일 모두에 좋은 이유 = <b>indirect를 필요할 때만 동적 할당</b>(작은 파일은 direct만 → metadata 낭비 거의 없음, 큰 파일은 indirect 추가로 지원).</li>
+    <li><b>[O/X 함정]</b> 파일 <b>권한은 directory entry가 아니라 inode</b>에. directory entry = name → inode# 매핑뿐. inode#=0 = 삭제된 entry.</li>
+    <li><b>[서술·순서]</b> read path: open은 root inode→root data→…(경로 탐색), 각 read마다 inode read+data read+<b>inode write(a-time)</b>. write: <b>delayed write</b>(page cache 버퍼링). create/append: <b>inode bitmap·data bitmap까지 read/write</b>. "왜 foo inode write?" → 디렉터리 내용 변경의 <b>m-time 갱신</b>.</li>
+    <li><b>꼭 외울 수:</b> P=1024 · VSFS 최대 파일=4144KB · inode 256B=16개/4KB블록 · bitmap 1블록=4096개 · pointer=4B · block=4KB.</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">레이아웃</span><span class="qpts">±4</span></div>
+    <div class="qbody">VSFS의 on-disk 레이아웃 순서는 <b>Superblock → inode table → inode bitmap → data bitmap → data region</b>이다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> bitmap이 inode table보다 <b>앞</b>이다. 올바른 순서 = <b>Superblock → inode bitmap → data bitmap → inode table → data region</b>.</div>
+      <div class="expl"><div class="step"><b>왜</b> superblock(0번) 다음에 두 bitmap(inode·data 순)이 오고, 그 뒤에 inode table, 마지막이 대부분을 차지하는 data region. "table이 bitmap보다 앞"은 함정.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">권한</span><span class="qpts">±4</span></div>
+    <div class="qbody">파일의 접근 권한(permission)과 소유자 정보는 <b>directory entry</b>에 저장되며, 디렉터리를 읽으면 inode를 보지 않고도 권한을 알 수 있다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 권한·소유자는 <b>inode</b>에 있다. directory entry는 오직 <b>name → inode#</b> 매핑.</div>
+      <div class="expl"><div class="step"><b>왜</b> directory entry = &lt;inode#, rec_len, name_len, name&gt;뿐. 권한을 알려면 그 inode#로 inode를 읽어야 한다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">FAT vs Linked</span><span class="qpts">±4</span></div>
+    <div class="qbody">FAT는 next-block 포인터를 각 데이터 블록의 끝에 저장하므로, 포인터가 손상되면 Linked allocation과 똑같이 그 뒤 파일 전체를 잃을 위험이 크다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> FAT는 포인터를 <b>데이터 블록이 아니라 별도 테이블(FAT)</b>에 모은다. 그래서 덜 fragile하고, <b>FAT를 2벌 중복 보관</b>해 복원도 가능하다.</div>
+      <div class="expl"><div class="step"><b>왜</b> "데이터 블록 끝에 포인터"는 <b>Linked allocation</b>의 특징. FAT의 핵심 개선이 바로 포인터를 데이터에서 분리한 것. 또 FAT는 메모리 caching으로 random access도 빠르다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">multi-level</span><span class="qpts">±4</span></div>
+    <div class="qbody">Multi-level indexing에서는 파일 크기와 무관하게 single·double·triple indirect block을 <b>항상 모두 미리 할당</b>하므로, 작은 파일도 큰 metadata overhead를 갖는다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> indirect block은 <b>필요할 때만 동적 할당</b>된다. 작은 파일은 direct만 써서 indirect를 <b>전혀 할당하지 않으므로</b> overhead가 거의 없다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 이것이 multi-level의 핵심 장점이자 Indexed allocation 대비 개선점. "항상 모두 미리 할당"은 함정.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 5</span><span class="qtype">read path</span><span class="qpts">±4</span></div>
+    <div class="qbody">파일을 단순히 read만 하는 경우, 디스크에 어떤 <b>write</b>도 발생하지 않는다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> read마다 <b>inode의 a-time(last access time)이 갱신</b>되므로 inode write가 발생한다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 각 read = inode read(매핑 찾기) + data read + <b>inode write(a-time)</b>. "read는 write 없음"은 함정. (단 noatime 마운트 옵션 같은 예외는 강의 범위 밖.)</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 6</span><span class="qtype">Contiguous</span><span class="qpts">±4</span></div>
+    <div class="qbody">Contiguous allocation은 random access가 빠르고 metadata가 작지만, <b>external fragmentation이 심하고 파일을 키울 때 통째로 옮겨야</b> 할 수 있어 일반 디스크에서 거의 쓰이지 않는다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-yes">O</span> 맞다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 시작+offset 계산으로 random 빠름, metadata=&lt;시작#,길이&gt;로 작음. 그러나 외부 단편화·이동 비용 때문에 read 위주 매체(CD/DVD)에만 적합.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 1</span><span class="qtype">최대 파일 크기</span><span class="qpts">+10</span></div>
+    <div class="qbody">block size = 4KB, pointer = 4B. inode가 <b>12 direct + 1 single indirect</b>를 가질 때(VSFS), 이 시스템의 <b>최대 파일 크기</b>를 유도하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><b>4144 KB</b> (≈ 4.05 MB)</div>
+      <div class="expl">
+        <div class="step"><b>1)</b> 블록당 포인터 수 P = 4096B / 4B = <b>1024</b>.</div>
+        <div class="step"><b>2)</b> direct = 12 blocks. single indirect = P = 1024 blocks.</div>
+        <div class="step"><b>3)</b> 총 = 12 + 1024 = 1036 blocks → 1036 × 4KB = <b>4144 KB</b>. (= xv6 최대 파일 크기)</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 2</span><span class="qtype">최대 파일 크기</span><span class="qpts">+10</span></div>
+    <div class="qbody">block size = 4KB, pointer = 4B, inode = <b>12 direct + single + double + triple indirect 각 1개</b>. 최대 파일 크기를 블록 수와 함께 구하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>총 <b>1,074,791,436 blocks</b> → ≈ <b>4 TB</b></div>
+      <div class="expl">
+        <div class="step"><b>P = 1024.</b></div>
+        <div class="step">direct=12 · single=1024 · double=1024²=1,048,576 · triple=1024³=1,073,741,824.</div>
+        <div class="step">합 = 12 + 1024 + 1,048,576 + 1,073,741,824 = <b>1,074,791,436 blocks</b>.</div>
+        <div class="step">× 4KB ≈ <b>4 TB</b>. 지배항은 triple indirect(1024³).</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 3</span><span class="qtype">offset → 블록</span><span class="qpts">+8</span></div>
+    <div class="qbody">VSFS(12 direct + single indirect, block 4KB). 다음 byte offset에 접근하려면 어떤 포인터를 거쳐야 하는가? (a) offset 8000 (b) offset 60KB (c) offset 4140KB</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) direct[1] · (b) single indirect 인덱스 3 · (c) single indirect 인덱스 1023</div>
+      <div class="expl">
+        <div class="step"><b>풀이 절차:</b> logical block n = ⌊offset ÷ 4096⌋ 계산 → n이 0~11이면 direct[n], 12~1035이면 single indirect의 인덱스 (n−12).</div>
+        <div class="step"><b>(a)</b> n = ⌊8000/4096⌋ = 1 → 0~11 구간 → <b>direct[1]</b>.</div>
+        <div class="step"><b>(b)</b> 60KB = 61440B, n = ⌊61440/4096⌋ = 15 → 12~1035 구간 → single indirect, 인덱스 = 15−12 = <b>3</b> (single indirect 블록 read 1회 추가).</div>
+        <div class="step"><b>(c)</b> 4140KB = 4239360B, n = ⌊4239360/4096⌋ = 1035 → single indirect, 인덱스 = 1035−12 = <b>1023</b> (마지막 single indirect 포인터, VSFS의 사실상 마지막 블록).</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 4</span><span class="qtype">접근 블록 수</span><span class="qpts">+8</span></div>
+    <div class="qbody">/foo/bar를 <b>새로 create</b>하고 데이터 1블록을 append(write 1회)할 때, append 단계에서 접근(read 또는 write)되는 <b>metadata/데이터 블록</b>을 시간순으로 나열하라(경로 탐색·inode 할당은 끝난 직후부터).</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>append 1회 = <b>bar inode read → data bitmap read → data bitmap write → data block write → bar inode write</b> (총 5회 I/O).</div>
+      <div class="expl">
+        <div class="step"><b>왜</b> 새 블록이 필요 → data bitmap을 read해 빈 블록 찾고 write로 set → data block 내용 write → 새 블록 매핑·파일 크기를 inode에 반영(inode write). 직전에 매핑 확인용 inode read.</div>
+        <div class="step"><b>함정</b> create 전체에는 추가로 root inode/data read, foo inode/data, <b>inode bitmap read+write</b>, foo data write(d-entry), bar inode read+write, foo inode write(m-time)가 들어간다.</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 1</span><span class="qtype">할당 방식</span><span class="qpts">+6</span></div>
+    <div class="qbody">FAT와 Indexed allocation의 <b>구조적 차이</b>를 한두 문장으로 설명하고, 각각이 Linked/기본 Indexed 대비 개선한 점을 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><b>FAT</b> = linked-list의 next-block 포인터를 데이터 블록에서 떼어내 <b>별도 테이블</b>에 모음(체인 추적). <b>Indexed</b> = 파일마다 <b>포인터 array(index block)</b>에 각 logical 블록의 disk 위치를 직접 저장(체인 아님). FAT는 메모리 caching으로 Linked의 느린 random access·fragile 포인터를 개선; Indexed는 직접 매핑으로 random 지원하나 작은 파일에서 index block 낭비 → multi-level로 개선.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 2</span><span class="qtype">multi-level</span><span class="qpts">+6</span></div>
+    <div class="qbody">Multi-level indexing이 <b>작은 파일과 큰 파일 모두</b>에 효율적인 이유를 설명하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>indirect block을 <b>필요할 때만 동적으로 할당</b>하기 때문. 작은 파일(대부분)은 <b>direct pointer만</b> 써서 indirect block을 할당하지 않으므로 metadata overhead가 거의 없고, 큰 파일은 single→double→triple indirect를 점차 추가해 <b>매우 큰 파일도 표현</b>할 수 있다. "흔한 경우는 가볍게, 드문 경우도 가능하게."</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 3</span><span class="qtype">write path</span><span class="qpts">+5</span></div>
+    <div class="qbody">create /foo/bar 시, bar의 inode뿐 아니라 <b>foo의 inode도 write</b>하는 이유는? 또 <b>delayed write</b>를 쓰는 이유는?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>foo는 디렉터리 파일이고, 그 안에 bar의 directory entry를 추가해 <b>foo의 내용(data)이 바뀌었으므로</b>, foo inode의 <b>m-time(modify time)</b>을 갱신해야 한다. delayed write는 disk가 느려서 매번 synchronous write하면 성능 손해 → <b>page cache에 버퍼링</b>해 빨리 반환하고 나중에 flush/fsync로 내린다.</div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="17_filesystem.html"><span class="nl">이전</span><span class="nt">← 17. File System (인터페이스)</span></a>
+  <a class="r" href="19_ffs.html"><span class="nl">다음</span><span class="nt">19. FFS (Fast File System) →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 18. File System Implementation (VSFS) · 강의 보정 전사 + 슬라이드 종합</div>
+
+</div></body></html>

@@ -1,0 +1,293 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>0. 핵심요약 · 출제예고 | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-cram"><div class="wrap">
+  <span class="kicker">CAS3101 · EXAM CRAM</span>
+  <h1>핵심요약 · 출제예고</h1>
+  <div class="sub">시험 직전 30분용 — "무엇이 어떻게 나올지 + 함정 + 답안 쓰는 법". 중간 기출 스타일을 그대로 기말 범위(10~20·PA3·PA4)에 적용.</div>
+  <div class="chips"><span>시험 형식</span><span>챕터별 출제예고</span><span>계산 템플릿</span><span>함정 TOP</span><span>O/X·서술 답안법</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#format">시험 형식</a>
+  <a href="#bychap">챕터별 출제예고</a>
+  <a href="#calc">계산 템플릿</a>
+  <a href="#traps">함정 TOP</a>
+  <a href="#answer">답안 작성법</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 이 페이지 사용법</h2>
+  <ul>
+    <li><b>기말 = 중간과 동일 패턴</b>이라 가정하고 대비한다. 중간은 <b>Part 1 O/X(±4·함정형) → Part 2 단답(상태도·매칭) → Part 3~4 계산(스케줄링·MLFQ) → Part 5~6 서술·코드</b> 구성이었다.</li>
+    <li><b>범위는 기말(10~20·PA3·PA4)</b>이지만 <b>출제 방식(함정 패턴)은 중간과 같다</b> — 방향성 바꿔치기, 정의 바꿔치기, "모두/항상" 과장, 유사개념 혼동, xv6 코드 미세 오류.</li>
+    <li>아래 ② <b>챕터별 출제예고</b>로 "이렇게 나온다 + 이건 꼭"을 빠르게 점검, ③ <b>계산 템플릿</b> 4종(페이지교체·AMAT·디스크·파일크기)을 손으로 1번씩, ④ <b>함정 TOP</b>으로 O/X를 방어한다.</li>
+    <li><b>점수 전략:</b> O/X는 <b>±점</b>이니 확실치 않으면 함정 TOP 패턴으로 판정. 단답은 <b>xv6 정확 용어</b>로 보너스. 계산은 <b>단계·중간식</b>을 적어 부분점수.</li>
+  </ul>
+</div>
+
+<!-- ============ 1. 시험 형식 분석 ============ -->
+<section id="format">
+  <h2><span class="ic">①</span> 시험 형식 분석 (중간 기출 기반 예상)</h2>
+  <div class="sec-lead">중간 시험(38문항, 6 Part)의 구조를 분석해 기말의 구성을 예측한다. 내용은 기말 범위지만 <b>틀·배점·함정은 동일</b>할 가능성이 높다.</div>
+
+  <figure>
+  <svg viewBox="0 0 740 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <text x="370" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#b5510a">중간 기출 구조 → 기말 예상 구조</text>
+    <!-- Part 1 -->
+    <rect x="20" y="40" width="700" height="40" rx="8" fill="#fff4e0" stroke="#f08c00" stroke-width="1.8"/>
+    <text x="34" y="58" font-weight="700" fill="#b5510a">Part 1 · O/X</text>
+    <text x="34" y="73" fill="#46505f" font-size="11.5">정의/코드 제시 후 미세 오류 잡기 · <b>각 ±4점</b> · 함정형(방향·정의·"모두"·유사개념·xv6 코드)</text>
+    <rect x="610" y="50" width="98" height="20" rx="10" fill="#f08c00"/><text x="659" y="64" text-anchor="middle" fill="#fff" font-weight="700" font-size="11">14문항±</text>
+    <!-- Part 2 -->
+    <rect x="20" y="88" width="700" height="40" rx="8" fill="#f1ecfe" stroke="#7048e8" stroke-width="1.8"/>
+    <text x="34" y="106" font-weight="700" fill="#5f3dc4">Part 2 · 단답/매칭</text>
+    <text x="34" y="121" fill="#46505f" font-size="11.5">상태도 빈칸·이벤트↔syscall 매칭·"틀린 것 모두 고르기" · <b>일반 용어 +3, xv6 용어 +3 보너스</b></text>
+    <rect x="610" y="98" width="98" height="20" rx="10" fill="#7048e8"/><text x="659" y="112" text-anchor="middle" fill="#fff" font-weight="700" font-size="11">단답 다수</text>
+    <!-- Part 3-4 -->
+    <rect x="20" y="136" width="700" height="40" rx="8" fill="#e2f6f9" stroke="#0c8599" stroke-width="1.8"/>
+    <text x="34" y="154" font-weight="700" fill="#0c8599">Part 3~4 · 계산</text>
+    <text x="34" y="169" fill="#46505f" font-size="11.5">중간=스케줄링(FCFS/SJF/STCF, MLFQ) Gantt·response·turnaround · <b>+12점급</b> · 단계별 부분점수</text>
+    <rect x="610" y="146" width="98" height="20" rx="10" fill="#0c8599"/><text x="659" y="160" text-anchor="middle" fill="#fff" font-weight="700" font-size="11">+12점</text>
+    <!-- Part 5-6 -->
+    <rect x="20" y="184" width="700" height="40" rx="8" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.8"/>
+    <text x="34" y="202" font-weight="700" fill="#28409b">Part 5~6 · 서술·xv6 코드</text>
+    <text x="34" y="217" fill="#46505f" font-size="11.5">"왜 그런가" 서술 + xv6 코드 읽고 동작/오류 설명 · 키워드 채점</text>
+    <rect x="610" y="194" width="98" height="20" rx="10" fill="#3a5bd9"/><text x="659" y="208" text-anchor="middle" fill="#fff" font-weight="700" font-size="11">서술/코드</text>
+    <!-- 기말 예측 arrow -->
+    <text x="20" y="252" font-size="12.5" font-weight="700" fill="#c92a2a">기말 예상:</text>
+    <text x="100" y="252" font-size="12" fill="#46505f">동일 6-Part. 계산 = <b>페이지교체 fault·AMAT·디스크 I/O 시간/스케줄링·최대 파일크기</b>로 치환.</text>
+    <text x="100" y="272" font-size="12" fill="#46505f">코드 = PA3(demand paging·swap)·PA4(clone·futex·mutex)의 xv6 코드 O/X·서술.</text>
+    <text x="100" y="290" font-size="11.5" fill="#7b8696">※ 정확한 문항 수·배점은 미공개 — 아래는 중간 패턴에 근거한 합리적 추정.</text>
+  </svg>
+  <figcaption><b>그림 1.</b> 중간 기출 6-Part 구조와 기말 예상 매핑. <b>형식은 그대로, 내용만 기말 범위로 교체</b>된다고 보고 준비.</figcaption>
+  </figure>
+
+  <div class="grid2">
+    <div class="box key"><span class="bl"></span>O/X는 <b>±점(맞으면 +, 틀리면 −)</b>. 찍으면 기댓값 0 + 위험. 함정 패턴이 안 잡히는 문항은 "정의·방향이 정확한가"를 한 번 더 검토.</div>
+    <div class="box tip"><span class="bl"></span>단답은 <b>xv6 정확 용어</b>(RUNNABLE·SLEEPING·ZOMBIE, PTE_SWAPPED, futex 등)로 답하면 보너스. 철자 하나도 정확히.</div>
+  </div>
+  <div class="box prof"><span class="bl"></span>중간에서 교수가 반복 강조한 함정: <b>TestAndSet은 한 명령어(atomic)</b>, <b>signal/upcall = kernel→user</b>, <b>DMA = CPU가 직접 아님</b>, <b>"모두/전부" 진술은 보통 1~2개 예외</b>. 기말에서도 같은 류가 새 개념으로 재등장한다.</div>
+</section>
+
+<!-- ============ 2. 챕터별 출제예고 ============ -->
+<section id="bychap">
+  <h2><span class="ic">②</span> 챕터별 출제예고 (이렇게 나온다 · 이건 꼭)</h2>
+  <div class="sec-lead">10~20·PA3·PA4 각 챕터의 "예상 문제 형태"와 "반드시 챙길 핵심"을 2~3줄로. 자세한 풀이는 각 챕터 페이지 참조.</div>
+
+  <!-- 10 -->
+  <div class="box def" style="border-left:4px solid #7048e8"><span class="bl" style="color:#5f3dc4">CH 10 · SWAPPING & 페이지 교체</span>
+  <b>이렇게 나온다:</b> reference string 주고 <b>FIFO/LRU/OPT fault 수 계산</b>(빈출) · Belady O/X(FIFO만) · Clock R-bit 처리 O/X · drop vs swap 매칭 · AMAT 계산 · watermark/thrashing 서술.<br>
+  <b>이건 꼭:</b> OPT=가장 먼 미래·FIFO=올라온 순·LRU=접근 순 / Belady는 <b>FIFO만</b>(stack 알고리즘 없음) / Clock R=1→clear&전진, <b>R=0→victim</b> / code=drop·anonymous(heap·stack)=swap필수 / AMAT=P_hit·T_M+P_miss·T_D, <b>miss가 지배</b>.</div>
+
+  <!-- 11 -->
+  <div class="box def" style="border-left:4px solid #1098ad"><span class="bl" style="color:#0c8599">CH 11 · THREADS & CONCURRENCY</span>
+  <b>이렇게 나온다:</b> thread별 고유 vs 공유 매칭(<b>stack=고유, heap=공유</b> 함정!) · thread switch 빠른 이유 O/X · user-level thread의 read가 process 전체 block O/X·서술 · 1:1=kernel·N:1=user 매칭 · OS 분류표 빈칸 · pthread API 단답.<br>
+  <b>이건 꼭:</b> 고유=TID·register(PC/SP)·<b>stack</b> / 공유=code·data·<b>heap</b>·PID·fd·cwd / thread switch 빠른 이유=<b>CR3 전환·TLB flush 불필요</b>(register는 저장함) / user-level=procedure call·빠름이나 <b>한 thread read가 전체 block + 멀티코어 불가</b>.</div>
+
+  <!-- 12 -->
+  <div class="box def" style="border-left:4px solid #f08c00"><span class="bl" style="color:#b5510a">CH 12 · LOCKS</span>
+  <b>이렇게 나온다:</b> 단순 spinlock 코드 → "왜 mutual exclusion 실패?" 서술 · <b>TestAndSet C코드 "3줄이라 중간에 context switch" → 오답</b>(O/X 함정) · atomic 4종 매칭 · ticket lock fairness · insert/lookup 어떤 조합이 race · interrupt 끄기 장단점.<br>
+  <b>이건 꼭:</b> 단순 spinlock 실패=<b>check(while)와 set 사이가 non-atomic</b> / TestAndSet은 <b>한 명령어(atomic)</b> / lookup+lookup=race無, write 끼면 race / CAS=expected==old일 때만·FetchAndAdd=증가+old / ticket lock=FetchAndAdd 번호+while(turn!=myturn)→<b>fairness/bounded waiting</b> / interrupt 끄기=<b>커널 전용·멀티코어 불충분</b>.</div>
+
+  <!-- 13 -->
+  <div class="box def" style="border-left:4px solid #d6336c"><span class="bl" style="color:#5f3dc4">CH 13 · SEMAPHORES & CONDITION VARIABLES</span>
+  <b>이렇게 나온다:</b> <b>while vs if</b> O/X·서술(Mesa) · P/V·wait/signal 동의어 매칭·value 추적 · bounded buffer 코드 오류 단계(mutex만→deadlock→sema 3개) · CV가 mutex 없이 쓰면 race · dining philosophers deadlock·해법 · readers-writers 추적 · Mesa vs Hoare.<br>
+  <b>이건 꼭:</b> wait=P=down, signal=V=up / <b>Mesa면 while</b>(if는 X, 깨어난 뒤 조건 재거짓 가능) / CV는 <b>history 없음→signal 유실</b>(세마포어와 차이) / cond_wait=<b>release→sleep→reacquire(atomic)</b> / bounded buffer=<b>empty(N)·full(0)·mutex(1)</b>, counting wait를 mutex보다 먼저 / dining=<b>circular wait</b>, 한 명만 순서 반대.</div>
+
+  <!-- 14 -->
+  <div class="box def" style="border-left:4px solid #e8590c"><span class="bl" style="color:#c92a2a">CH 14 · CONCURRENCY BUGS & DEADLOCK</span>
+  <b>이렇게 나온다:</b> <b>4조건 나열·"모두 성립" O/X</b>(빈출) · 필요조건 vs 충분조건 함정 · RAG cycle→deadlock 판정(single vs multi instance) · 각 조건 깨는 기법 매칭(특히 <b>lock ordering↔circular wait</b>) · atomicity vs order violation 판별.<br>
+  <b>이건 꼭:</b> 4조건=Mutual Exclusion·Hold-and-wait·No preemption·Circular wait, <b>네 개 모두(AND)</b>는 <b>필요조건</b>(모두 만족해도 "항상" 발생 X) / <b>lock ordering이 깨는 건 circular wait</b>(hold-and-wait 아님) / cycle+single=deadlock·multi instance=발생 미정 / atomicity violation=lock, order violation=CV / non-deadlock 버그가 더 흔함.</div>
+
+  <!-- 15 -->
+  <div class="box def" style="border-left:4px solid #1971c2"><span class="bl" style="color:#0c8599">CH 15 · I/O DEVICES & HARD DISK</span>
+  <b>이렇게 나온다:</b> PIO vs DMA / polling vs interrupt 방향·정의 O/X · <b>disk access time 계산</b>(seek+rotation+transfer, RPM→회전시간) · random vs sequential 대역폭 · <b>디스크 스케줄링 총 head 이동거리 계산</b>(FCFS/SSTF/SCAN/C-SCAN) · block vs character·blocking vs async 매칭.<br>
+  <b>이건 꼭:</b> <b>DMA="CPU가 직접" → X</b>(컨트롤러가 직접, CPU는 block당 interrupt 1번) / interrupt=device→CPU·polling=CPU busy-wait / I/O time=<b>T_seek+T_rotation+T_transfer</b>, 평균회전=(60/RPM)/2 / <b>seek이 가장 비쌈</b> / SSTF=starvation·SCAN/C-SCAN=elevator / block=주소 있음(disk)·character=stream(키보드·네트워크).</div>
+
+  <!-- 17 -->
+  <div class="box def" style="border-left:4px solid #0c8599"><span class="bl" style="color:#2b8a3e">CH 17 · FILE SYSTEM (인터페이스)</span>
+  <b>이렇게 나온다:</b> fd↔open file table↔inode 공유 관계 O/X(<b>offset은 어디?</b>) · <b>fork 시 offset 공유</b> O/X · hard vs soft link 비교·삭제 조건 · inode unique 범위 · pathname translation 단계 서술 · fsync vs fdatasync.<br>
+  <b>이건 꼭:</b> 3단=descriptor table(프로세스별)→open file table(전역, <b>offset·refcnt</b>)→v-node(전역) / 같은 파일 두 번 open=offset 독립, fork=<b>offset 공유</b> / inode#는 <b>한 FS 안에서만 unique</b> / unlink=link count−−, <b>count==0일 때만</b> 삭제 / hard link=같은 inode#·FS경계 못넘음, soft link=별도 inode·경로 저장·경계 넘음.</div>
+
+  <!-- 18 -->
+  <div class="box def" style="border-left:4px solid #5f3dc4"><span class="bl" style="color:#28409b">CH 18 · FILE SYSTEM 구현 (VSFS)</span>
+  <b>이렇게 나온다:</b> <b>최대 파일 크기 계산</b>(direct+single/double/triple indirect, 빈출) · 특정 offset이 direct냐 indirect냐 + 위치 · 할당 방식 5종 매칭 · FAT vs Indexed · VSFS 레이아웃 블록 순서 · "왜 inode를 write?" · directory entry·권한 위치.<br>
+  <b>이건 꼭:</b> 레이아웃=<b>Superblock→inode bitmap→data bitmap→inode table→data</b> / 블록당 포인터 P=4KB/4B=<b>1024</b> / 최대=(direct+P+P²+P³)×blocksize, VSFS=(12+1024)×4KB=<b>4144KB</b> / 권한은 <b>directory entry가 아니라 inode</b>에 / multi-level=작은 파일은 direct만(낭비 적음).</div>
+
+  <!-- 19 -->
+  <div class="box def" style="border-left:4px solid #c2255c"><span class="bl" style="color:#c92a2a">CH 19 · FAST FILE SYSTEM (FFS)</span>
+  <b>이렇게 나온다:</b> "왜 2%만 썼나" 3원인 서술 · Original Unix FS vs FFS 비교 O/X · <b>cylinder group이 seek를 줄이는 원리</b> 서술 · 할당 정책 매칭(파일=같은 그룹·디렉토리=분산) · fragment 동작 O/X(internal frag) · bitmap vs free list · super block 복제 이유.<br>
+  <b>이건 꼭:</b> Original 느린 3원인=<b>작은 블록(512B)·흩어진 freelist·poor locality</b> / FFS=인터페이스 그대로 <b>구현만 변경</b>("disk awareness") / cylinder group=연관 블록을 가까이 둬 seek↓ / 디렉토리는 <b>분산</b>·파일 inode+data는 <b>같은 그룹</b> / fragment=작은 파일·꼬리용(internal frag 해소) / super block 복제=<b>신뢰성</b> / 2~3% → 14~47%.</div>
+
+  <!-- 20 -->
+  <div class="box def" style="border-left:4px solid #1971c2"><span class="bl" style="color:#5f3dc4">CH 20 · CRASH CONSISTENCY (Journaling)</span>
+  <b>이렇게 나온다:</b> crash 시나리오 consistent/inconsistent 판단·서술 · "consistency=구조 vs 사용자 데이터" O/X · fsck 단점(느림·correct 아님) · <b>journaling 3단계 순서</b>·TxE/checkpoint 역할 · recovery commit 전=discard/후=redo O/X · data vs ordered journaling.<br>
+  <b>이건 꼭:</b> consistency=<b>구조(inode↔bitmap) 일관성만</b>, 데이터 보존은 기준 아님 / 디스크는 <b>single sector write만 atomic</b> / journaling=WAL <b>Journal Write→Commit(TxE)→Checkpoint</b> / recovery: <b>commit 전→discard, 후→redo</b> / ordered=metadata만 journal·데이터 먼저(Linux 기본) / fsck=consistent만 보장(correct 아님).</div>
+
+  <!-- PA3 -->
+  <div class="box def" style="border-left:4px solid #3a4a63"><span class="bl" style="color:#28409b">PA3 · xv6 VIRTUAL MEMORY (demand paging·swap)</span>
+  <b>이렇게 나온다:</b> xv6 코드 O/X 함정(lazy alloc·page fault 분기 순서·swap slot=8섹터·PTE_SWAPPED·FIFO victim=head) · "sbrk가 물리 페이지 즉시 할당" 정의 바꿔치기 · swap slot↔섹터 변환 계산 · anonymous page만 swap 대상 · page fault 호출 관계 서술.<br>
+  <b>이건 꼭:</b> sbrk/growproc은 <b>lazy</b>(sz만 증가, fault 때 실제 할당) / page fault 분기=KERNBASE 거부→stack→heap→거부 / <b>PTE_SWAPPED(0x200)=swap-in, pte==0=lazy alloc</b> / <b>1 slot=4KB=8 sector</b>, slot 시작=2000+slot×8 / FIFO victim=queue head(R-bit 안 봄) / demand paging 후 <b>lcr3</b>로 TLB flush.</div>
+
+  <!-- PA4 -->
+  <div class="box def" style="border-left:4px solid #3a4a63"><span class="bl" style="color:#28409b">PA4 · xv6 THREADS (clone·futex·mutex)</span>
+  <b>이렇게 나온다:</b> <b>fork vs clone 메모리</b> O/X(공유/복사 바꿔치기) · clone 반환값·stack 복사 코드 O/X · wait/exit 함정(thread child 먼저·주소공간 free 시점) · futex의 atomic 비교-sleep 이유 · mutex 3-state(0/1/2)·"old==2일 때만 wake" · cond_wait의 unlock→sleep→lock · tid/pid 단답.<br>
+  <b>이건 꼭:</b> thread 공유=주소공간(pgdir)·code·data·fd / 분리=<b>user stack·register·kernel stack</b>("stack 공유" → X) / clone=같은 pgdir, child 반환=<b>0</b>·parent=tid / wait는 <b>thread child 먼저</b>, 주소공간은 마지막 process child 회수 시 free / futex 비교-후-sleep은 <b>atomic</b>(lost wakeup 방지) / mutex unlock은 <b>old==2일 때만 futex_wake</b>.</div>
+</section>
+
+<!-- ============ 3. 계산 템플릿 ============ -->
+<section id="calc">
+  <h2><span class="ic">③</span> 빈출 계산 유형별 풀이 템플릿</h2>
+  <div class="sec-lead">시험장에서 그대로 따라 쓰는 단계별 풀이법. 각 유형 끝에 짧은 worked example.</div>
+
+  <!-- 유형 1 -->
+  <h3>① 페이지 교체 — fault 수 세기 (FIFO·LRU·OPT)</h3>
+  <div class="formula"><b>STEP 1</b> reference string을 칸으로 나누고, frame 개수만큼 칸을 그린다(처음 채울 땐 모두 miss).
+<b>STEP 2</b> 각 참조마다: 이미 메모리에 있으면 <b>Hit</b>, 없으면 <b>Miss</b>(+1 fault). frame이 꽉 차 있으면 victim을 evict.
+<b>STEP 3</b> victim 선택 규칙:
+   · <b>FIFO</b> = 메모리에 가장 먼저 "올라온" 페이지
+   · <b>LRU</b>  = 가장 오래전 "접근(access)"한 페이지
+   · <b>OPT</b>  = 앞으로 가장 늦게(또는 안) 쓰일 페이지
+<b>STEP 4</b> Miss(=fault) 개수를 합산. 검산: hit+miss = 참조 수.</div>
+  <div class="box tip"><span class="bl"></span><b>Belady 변형:</b> 같은 string을 FIFO로 frame 3개·4개 각각 계산 → frame 늘렸는데 fault 늘면 <b>Belady's anomaly</b>(FIFO만). LRU/OPT는 stack 알고리즘이라 절대 안 늘어남.</div>
+  <div class="box ex"><span class="bl"></span><b>예제:</b> string <code>1 2 3 4 1 2 5 1 2 3 4 5</code>, frame 3 → <b>OPT=7 / FIFO=9 / LRU=10</b>. (이 짧은 string에선 FIFO가 LRU보다 적다 — "LRU가 항상 우월"은 함정.)</div>
+
+  <!-- 유형 2 -->
+  <h3>② AMAT (Average Memory Access Time)</h3>
+  <div class="formula"><b>공식</b>  AMAT = P_hit × T_M  +  P_miss × T_D
+   · T_M = 메모리 접근 시간,  T_D = 디스크 접근 시간(≫ T_M, 10⁵~10⁶배)
+   · P_miss = 1 − P_hit = miss(page fault) 비율
+<b>STEP 1</b> 단위를 통일(전부 ns 또는 µs). 예: 10 ms = 10,000,000 ns = 10⁷ ns.
+<b>STEP 2</b> 대입 후 계산. T_D 항이 보통 지배적.
+<b>STEP 3</b> 해석: hit rate가 조금만 올라도 AMAT가 급감 → <b>"miss 최소화가 전부"</b>.</div>
+  <div class="box ex"><span class="bl"></span><b>예제:</b> T_M=100 ns, T_D=10 ms. hit 99% → 0.99·100 + 0.01·10⁷ ≈ <b>100µs</b>. hit 99.9% → 0.999·100 + 0.001·10⁷ ≈ <b>10µs</b>. 0.9%p 차이로 <b>10배</b>.</div>
+
+  <!-- 유형 3 -->
+  <h3>③ 디스크 I/O 시간 · 스케줄링 총 head 이동</h3>
+  <div class="formula"><b>(A) 단일 I/O 시간</b>  T_I/O = T_seek + T_rotation + T_transfer
+   · T_rotation(평균) = (1회전 시간)/2 = (60 / RPM)/2 [초]   ※ 7200RPM → 회전 8.33ms → 평균 4.17ms
+   · T_transfer = (전송 크기) / (transfer rate)
+   · T_seek은 보통 문제에서 평균/주어진 값 사용(평균 ≈ full seek의 1/3)
+<b>(B) 대역폭</b>  BW = 전송 데이터 / T_I/O  → random은 매번 seek+rotation, sequential은 첫 seek 후 transfer만(수백 배 차이)
+<b>(C) 스케줄링 총 head 이동</b>  요청 큐와 시작 위치를 받아 head가 지나는 트랙 거리의 합:
+   · <b>FCFS</b>: 요청 순서대로, 인접 차이 절댓값 누적
+   · <b>SSTF</b>: 매번 가장 가까운 요청(starvation 위험)
+   · <b>SCAN(elevator)</b>: 한 방향 끝까지 가며 처리 → 반대로
+   · <b>C-SCAN</b>: 한 방향 끝까지 → 끝에서 처음으로 점프(되돌아가며 처리 안 함)</div>
+  <div class="box tip"><span class="bl"></span><b>head 이동 계산 팁:</b> 트랙 번호를 수직선에 찍고, 알고리즘 규칙대로 방문 순서를 화살표로 연결한 뒤 <b>각 구간 거리(절댓값)를 모두 더한다</b>. SCAN/C-SCAN은 "끝 트랙까지 가는 거리"를 빠뜨리지 말 것.</div>
+  <div class="box ex"><span class="bl"></span><b>예제(FCFS):</b> 시작 53, 요청 98 183 37 122 14 → |53-98|+|98-183|+|183-37|+|37-122|+|122-14| = 45+85+146+85+108 = <b>469</b>. (SSTF로 바꾸면 가까운 순으로 재정렬해 더 짧아짐.)</div>
+
+  <!-- 유형 4 -->
+  <h3>④ 최대 파일 크기 / 블록 주소 (inode multi-level)</h3>
+  <div class="formula"><b>STEP 1</b> 블록당 포인터 수  P = (block size) / (pointer size).  ※ VSFS: 4KB/4B = 1024
+<b>STEP 2</b> 각 단계가 가리키는 블록 수:
+   · direct      = (direct 포인터 개수)         ※ VSFS: 12
+   · single ind. = P
+   · double ind. = P²
+   · triple ind. = P³
+<b>STEP 3</b> 최대 파일 크기 = (direct + P + P² + P³) × block size.
+   ※ VSFS(direct만 있는 단순 버전): (12 + 1024) × 4KB = <b>4144 KB ≈ 4.05MB</b>
+<b>STEP 4</b> "offset O가 어느 블록?"  n = ⌊O / block size⌋
+   · 0 ~ 11        → direct[n]
+   · 12 ~ 11+P     → single indirect의 (n−12)번째
+   · 그 위         → double / triple indirect</div>
+  <div class="box ex"><span class="bl"></span><b>예제:</b> block 4KB, pointer 4B → P=1024. direct 12 + single 1024 + double 1024² + triple 1024³ blocks. 블록당 4KB 곱하면 최대 크기. <b>direct만 채워진 작은 파일은 indirect 블록을 아예 할당 안 함</b>(multi-level의 장점).</div>
+</section>
+
+<!-- ============ 4. 함정 TOP ============ -->
+<section id="traps">
+  <h2><span class="ic">⚠️</span> 함정 TOP (전 범위 · O/X 방어용)</h2>
+  <div class="sec-lead">중간 기출에서 검증된 함정 유형을 기말 범위로 정리. O/X가 헷갈리면 이 표의 패턴에 대입하라.</div>
+
+  <h3>(1) 방향성 바꿔치기 — 누가 누구에게?</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>메커니즘</th><th>방향</th><th>예시</th></tr>
+    <tr><td>Interrupt</td><td>I/O device → CPU</td><td>disk I/O 완료, timer, keyboard</td></tr>
+    <tr><td>Exception</td><td>실행 중 CPU 내부</td><td>divide-by-zero, page fault</td></tr>
+    <tr><td><b>Signal / Upcall</b></td><td class="ok">kernel → user process</td><td>SIGINT, SIGSEGV (handler 실행)</td></tr>
+    <tr><td><b>System call</b></td><td class="ok">user → kernel</td><td>read/write/fork — OS가 privileged 대행</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span>"signal = I/O가 CPU에 알림" → <b>X</b>(그건 interrupt). "upcall = OS가 user 위해 privileged 명령 실행" → <b>X</b>(그건 syscall, 방향 반대).</div>
+
+  <h3>(2) 정의 바꿔치기</h3>
+  <ul>
+    <li><b>DMA</b> = "CPU가 직접 I/O↔메모리 전송" → <b>X</b>. DMA는 <b>컨트롤러가 직접</b>, CPU는 free(완료 시 interrupt). CPU가 직접이면 PIO.</li>
+    <li><b>Private mmap(MAP_PRIVATE)</b> = "내 수정이 다른 프로세스에도 보임" → <b>X</b>. CoW라 <b>내 copy에만</b>, 원본·타 프로세스 불변. 보이는 건 MAP_SHARED.</li>
+    <li><b>drop vs swap</b>: user code는 swap이 아니라 <b>drop</b>(원본이 실행파일에). anonymous(heap/stack)는 원본 없어 <b>반드시 swap</b>. file 수정본은 swap space가 아니라 <b>FS에 write back</b>.</li>
+    <li><b>sbrk(PA3)</b> = "물리 페이지를 즉시 할당" → <b>X</b>. <b>lazy</b>(sz만 증가), 실제 할당은 page fault 때.</li>
+    <li><b>consistency(ch20)</b> = "사용자 데이터까지 보존" → <b>X</b>. <b>FS 구조 일관성만</b> 기준.</li>
+  </ul>
+
+  <h3>(3) "모두 / 전부 / 항상" 과장</h3>
+  <div class="box trap"><span class="bl"></span>강한 단어가 들어간 진술은 의심 — 보통 1~2개 예외로 <b>X</b>.
+  <ul>
+    <li>"user code·heap·stack을 <b>모두 swap out</b>" → X (code는 drop).</li>
+    <li>"deadlock 4조건이 모두 성립하면 <b>항상</b> deadlock" → X (필요조건일 뿐, 충분조건 아님).</li>
+    <li>"같은 파일을 두 번 open하면 offset도 공유" → X (엔트리 별개, offset 독립). 단 <b>fork는 공유</b>.</li>
+    <li>"LRU가 <b>항상</b> FIFO보다 fault 적다" → X (짧은 string에선 역전 가능).</li>
+  </ul></div>
+
+  <h3>(4) 유사개념 혼동</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>A</th><th>B</th><th>차이 핵심</th></tr>
+    <tr><td>sched()</td><td>scheduler()</td><td>sched=양보 시 호출(lock 보유 필수) / scheduler=무한루프, mpmain이 호출(lock 불필요)</td></tr>
+    <tr><td>FIFO</td><td>LRU</td><td>올라온(load) 시점 vs 접근(access) 시점</td></tr>
+    <tr><td>Mesa</td><td>Hoare</td><td>Mesa=깨워도 즉시 양보 안 함→<b>while 필수</b> / Hoare=signal 즉시 양보(실무 미사용)</td></tr>
+    <tr><td>if</td><td>while</td><td>CV 재검사: Mesa에선 <b>while</b>(if는 X)</td></tr>
+    <tr><td>internal frag</td><td>external frag</td><td>할당 영역 <b>내부</b> 미사용 vs 영역 <b>외부</b> free hole</td></tr>
+    <tr><td>spinlock</td><td>block(mutex)</td><td>spin=busy-wait(짧은 CS) / block=sleep(긴 CS)</td></tr>
+    <tr><td>hard link</td><td>soft link</td><td>같은 inode#·FS경계 못넘음 / 별도 inode·경로 저장·경계 넘음</td></tr>
+    <tr><td>clone</td><td>fork</td><td>clone=같은 pgdir 공유 / fork=copyuvm 복사. clone child 반환=<b>0</b></td></tr>
+    <tr><td>drop</td><td>swap out</td><td>원본 있음→버림 / 원본 없음(anonymous)→disk에 보존</td></tr>
+  </table></div>
+
+  <h3>(5) 개념별 단골 함정 (정밀)</h3>
+  <div class="grid2">
+    <div class="box trap"><span class="bl"></span><b>Belady:</b> frame↑인데 fault↑는 <b>FIFO만</b>. LRU·OPT는 stack 알고리즘이라 없음.</div>
+    <div class="box trap"><span class="bl"></span><b>Clock R-bit:</b> R=1 → "즉시 evict" X. <b>clear & 전진</b>(second chance). <b>R=0이 victim</b>.</div>
+    <div class="box trap"><span class="bl"></span><b>Deadlock 4조건은 AND:</b> Mutual Exclusion · Hold-and-wait · No preemption · Circular wait. 하나라도 깨면 예방. <b>lock ordering이 깨는 건 circular wait</b>(hold-and-wait 아님).</div>
+    <div class="box trap"><span class="bl"></span><b>TestAndSet:</b> C코드가 여러 줄이어도 <b>한 명령어(atomic)</b>. "중간에 context switch" → X(교수 반복 강조).</div>
+    <div class="box trap"><span class="bl"></span><b>권한 위치:</b> directory entry가 아니라 <b>inode</b>에 권한·소유자 저장.</div>
+    <div class="box trap"><span class="bl"></span><b>journaling 순서(WAL):</b> Journal 먼저 → Commit(TxE) → Checkpoint(원본). recovery=commit 전 <b>discard</b>, 후 <b>redo</b>.</div>
+    <div class="box trap"><span class="bl"></span><b>swap slot(PA3):</b> 1 slot=4KB=<b>8 sector</b>(1섹터 X). FIFO victim=queue head(R-bit 안 봄).</div>
+    <div class="box trap"><span class="bl"></span><b>thread stack(PA4):</b> "stack 공유" X. 주소공간(pgdir)만 공유, <b>stack·register·kernel stack은 분리</b>.</div>
+  </div>
+</section>
+
+<!-- ============ 5. 답안 작성법 ============ -->
+<section id="answer">
+  <h2><span class="ic">✍️</span> O/X · 단답 · 서술 답안 작성 팁</h2>
+  <div class="sec-lead">±감점·부분점수·보너스를 모두 챙기는 답안 작법.</div>
+
+  <div class="box key"><span class="bl"></span><b>O/X (±점):</b> 찍기는 기댓값 0 + 위험. ① 진술의 <b>방향</b>이 맞나(누가→누구) ② <b>정의</b>가 정확한가(DMA·mmap·drop/swap) ③ "<b>모두/항상</b>" 같은 과장이 있나 ④ <b>유사개념</b>을 바꿔치기했나 — 4관문을 통과해야 O.</div>
+
+  <div class="box tip"><span class="bl"></span><b>단답/매칭 (xv6 보너스):</b> 일반 용어 + <b>xv6 정확 용어</b>를 같이 적어 보너스. 철자 정확히 — RUNNABLE / RUNNING / SLEEPING / ZOMBIE, PTE_SWAPPED, futex(=Fast Userspace muTEX), clone/join. "틀린 것 모두 고르기"는 <b>개수</b>까지 신경(보통 2개 이상).</div>
+
+  <div class="box note"><span class="bl"></span><b>서술 (키워드 채점):</b> 채점 키워드를 의식해 <b>핵심 용어를 명시</b>하라.
+  <ul>
+    <li><b>thrashing</b>: "working set 합 &gt; 물리 메모리 → 서로 evict → paging만 반복 → CPU util 급락. 해결=프로세스 종료/메모리 증설".</li>
+    <li><b>cylinder group(FFS)</b>: "연관 블록을 가까운 cylinder에 모아 <b>seek 거리↓</b>, 인터페이스는 그대로 구현만 변경".</li>
+    <li><b>journaling</b>: "Write-Ahead Logging — Journal Write → Commit(TxE) → Checkpoint. commit 전 crash=discard, 후=redo".</li>
+    <li><b>spinlock 실패</b>: "check(while)와 set 사이가 <b>non-atomic</b>이라 둘 다 통과 → TestAndSet 같은 atomic instruction 필요".</li>
+    <li><b>Mesa while</b>: "signal 받아 깨어나도 <b>즉시 실행 보장 X</b>, 그 사이 조건이 다시 거짓일 수 있어 <b>while로 재검사</b>".</li>
+  </ul></div>
+
+  <div class="box tip"><span class="bl"></span><b>계산 (부분점수):</b> 답만 쓰지 말고 <b>공식 → 단위통일 → 대입 → 중간값 → 최종</b>을 적어라. 페이지교체는 <b>표(Hit/Miss)</b>를, 디스크 스케줄링은 <b>방문 순서 + 각 구간 거리</b>를 보여야 한 단계 틀려도 점수가 남는다.</div>
+
+  <div class="box prof"><span class="bl"></span>중간에서 통한 두 가지: <b>"왜?"까지 한 줄 덧붙이기</b>(예: drop은 원본이 실행파일에 있으니까) 와 <b>예외를 먼저 잡기</b>("모두" 진술은 예외 1개로 깨짐). 기말도 같은 채점 감수성으로 본다.</div>
+</section>
+
+<nav class="bottom">
+  <a href="00_cheatsheet.html"><span class="nl">이전</span><span class="nt">← 00. 치트시트</span></a>
+  <a class="r" href="99_problems.html"><span class="nl">다음</span><span class="nt">99. 종합 문제 →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 0. 핵심요약 · 출제예고 · 중간 기출 스타일 분석 + 챕터별 시험포인트 종합</div>
+
+</div></body></html>

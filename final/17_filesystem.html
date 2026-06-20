@@ -1,0 +1,568 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>17. File System (Interface) | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-fs"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 17</span>
+  <h1>File System — Interface & 기초</h1>
+  <div class="sub">디스크는 "섹터 배열"일 뿐. 그 위에 파일·디렉토리를 형상화하는 추상화 — inode, file descriptor, link, mount, pathname translation, fsync.</div>
+  <div class="chips"><span>inode / inode number</span><span>directory = ⟨name, inode#⟩</span><span>fd → open file table → v-node</span><span>hard vs soft link</span><span>link count=0 삭제</span><span>fork 시 offset 공유</span><span>fsync / page cache</span><span>pathname translation</span><span>consistency semantics</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#layers">FS Layers</a>
+  <a href="#abst">파일·디렉토리·inode</a>
+  <a href="#basics">매핑·메타데이터</a>
+  <a href="#api">POSIX API</a>
+  <a href="#fd">fd·open file·v-node</a>
+  <a href="#fork">fork 공유</a>
+  <a href="#link">hard vs soft link</a>
+  <a href="#mount">mount</a>
+  <a href="#path">pathname translation</a>
+  <a href="#fsync">page cache·fsync</a>
+  <a href="#cons">consistency</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li><b>디스크 = 섹터(512B) 배열</b>일 뿐(Identify/Read/Write만 존재). 그 위에서 우리가 친숙한 <b>파일·디렉토리</b>를 형상화하는 데이터 구조가 <b>파일 시스템</b>. I/O 스택: <b>syscall → File System → Generic Block Layer → Device Driver → Disk interrupt handler</b>. 이 선 아래가 <b>block interface(LBA)</b>.</li>
+    <li><b>파일 ≈ inode.</b> 모든 파일은 고유 <b>inode number</b>(주민번호 격, internal file ID)를 가짐 — <b>하나의 파일 시스템 안에서 unique</b>(서로 다른 FS는 같은 번호 가능). inode = 파일의 메타데이터(크기·소유자·ACL·timestamp·block location). <b>디렉토리 = ⟨file name, inode number⟩ tuple의 리스트인 특수 파일</b>.</li>
+    <li><b>fd는 숫자 = 프로세스별 descriptor table의 인덱스</b>. 3단 구조: <b>descriptor table</b>(프로세스별) → <b>open file table</b>(file position·refcnt) → <b>v-node table</b>(inode 메모리 캐시, 시스템 전역). 같은 파일을 두 번 open → open file table 엔트리는 2개(offset 따로), v-node는 공유.</li>
+    <li><b>fork</b>: child가 parent의 <b>open file table 엔트리를 공유</b>(refcnt+1) → <b>offset(file position)까지 공유</b>됨(충돌 주의). 원치 않으면 <b>FD_CLOEXEC</b>(exec 시 닫힘). <b>exec를 거쳐도 open file은 유지</b>.</li>
+    <li><b>Hard link</b>: 두 이름이 <b>같은 inode#</b>를 가리킴(원본 구분 불가). inode의 <b>link count</b> 관리. <b>unlink = link count 감소, count==0일 때만 inode(파일 실체) 삭제</b>. FS 경계 못 넘음. <b>Soft(symbolic) link</b>: 별도 inode를 갖는 파일이고 내용은 다른 경로(절대/상대) 참조(Windows 바로가기).</li>
+    <li><b>page cache</b>에 write를 버퍼링(~30초). <b>fsync</b> = dirty 데이터 + 메타데이터를 disk media까지(디스크 내부 write cache도 flush) 동기화. <b>fdatasync</b>는 메타데이터 대부분 생략. <b>Consistency semantics</b>: Unix(즉시 보임)/AFS session(close 후 다음 open부터)/Immutable-shared.</li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① fd↔open file↔inode/v-node <b>공유 관계 O/X 함정</b>(어디가 공유? offset은 어디?) ② <b>fork 시 offset 공유</b> O/X ③ <b>hard vs soft link</b> 비교·link count 삭제 조건 O/X ④ inode unique 범위(FS 내) O/X ⑤ <b>pathname translation</b> 단계 서술 ⑥ fsync vs fdatasync 차이 단답 ⑦ consistency semantics 매칭.</p>
+</div>
+
+<!-- ============ 1. File System Layers ============ -->
+<section id="layers">
+  <h2><span class="ic">①</span> File System Layers — I/O 스택</h2>
+  <div class="sec-lead">디스크는 "섹터 배열" 위에 read/write만 제공. 그 위 여러 레이어가 쌓여 우리가 보는 파일·디렉토리를 만든다.</div>
+
+  <div class="box def"><span class="bl"></span><b>Storage = block interface 추상화.</b> 디스크는 512B <b>섹터(sector)의 array</b>(0 … N-1). operation은 단 3개뿐: <b>Identify()</b>→총 섹터 수 N 반환, <b>Read(start sector#, # of sectors)</b>, <b>Write(start sector#, # of sectors)</b>. 장점: 전원을 내려도 데이터가 <b>persistent</b>하게 살아있다.</div>
+
+  <div class="box key"><span class="bl"></span>파일 시스템의 일 = "이 섹터 배열 위 어디에 어떤 데이터를 저장해서 <b>파일·디렉토리를 형상화</b>할까"라는 데이터 구조 설계. 디스크는 array of blocks이지만 우리는 그렇게 프로그래밍 안 한다 — 파일/디렉토리로 추상화되어 쓰기 쉬워졌다.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 420" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <!-- user side -->
+    <rect x="170" y="14" width="380" height="34" rx="7" fill="#f1ecfe" stroke="#5f3dc4"/><text x="360" y="36" text-anchor="middle" fill="#3d2a8c" font-weight="700">User-level software (Library)</text>
+    <text x="360" y="62" text-anchor="middle" font-size="11" fill="#46505f">↑ 애플리케이션은 파일/디렉토리만 본다</text>
+    <!-- syscall boundary -->
+    <rect x="170" y="72" width="380" height="34" rx="7" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="2"/><text x="360" y="94" text-anchor="middle" fill="#28409b" font-weight="700">POSIX API (open, read, write, …)  ← syscall</text>
+    <!-- OS region bracket -->
+    <line x1="40" y1="112" x2="40" y2="356" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="30" y="234" text-anchor="middle" font-size="12" fill="#46505f" transform="rotate(-90 30 234)">OS (kernel)</text>
+    <!-- file system -->
+    <rect x="170" y="118" width="380" height="40" rx="7" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="360" y="143" text-anchor="middle" fill="#2b8a3e" font-weight="700">File System (Ext4, …)  — 우리가 다룰 영역</text>
+    <!-- generic block iface -->
+    <rect x="170" y="166" width="380" height="28" rx="6" fill="#fff" stroke="#94a3b8"/><text x="360" y="185" text-anchor="middle" font-size="12" fill="#46505f">Generic Block Interface (blk_read, blk_write)</text>
+    <rect x="170" y="198" width="380" height="34" rx="7" fill="#fff4e0" stroke="#f08c00"/><text x="360" y="220" text-anchor="middle" fill="#b5510a" font-weight="700">Generic Block Layer</text>
+    <rect x="170" y="240" width="380" height="28" rx="6" fill="#fff" stroke="#94a3b8"/><text x="360" y="259" text-anchor="middle" font-size="12" fill="#46505f">Specific Block Interface (protocol-specific)</text>
+    <rect x="170" y="272" width="380" height="34" rx="7" fill="#fff4e0" stroke="#f08c00"/><text x="360" y="294" text-anchor="middle" fill="#b5510a" font-weight="700">Device Driver (SCSI, SATA)</text>
+    <rect x="170" y="314" width="380" height="34" rx="7" fill="#fdecec" stroke="#e03131"/><text x="360" y="336" text-anchor="middle" fill="#c92a2a" font-weight="700">Disk interrupt handler</text>
+    <!-- LBA boundary line -->
+    <line x1="100" y1="166" x2="620" y2="166" stroke="#1971c2" stroke-dasharray="6 4" stroke-width="2"/>
+    <text x="612" y="162" text-anchor="end" font-size="11" font-weight="700" fill="#1971c2">↓ 이 아래 = block interface(LBA): "어느 LBA에 read/write"</text>
+    <!-- physical disk -->
+    <rect x="240" y="360" width="240" height="44" rx="8" fill="#46505f"/><text x="360" y="380" text-anchor="middle" fill="#fff" font-weight="700">Disk (sector array, persistent)</text><text x="360" y="396" text-anchor="middle" fill="#cfd6e0" font-size="10">512B × N · Read/Write(start, count)</text>
+  </svg>
+  <figcaption><b>그림 17-1.</b> File System Layers. <b>syscall(POSIX API)</b> 아래로 File System → Generic Block Layer → Device Driver → Disk interrupt handler가 쌓인다. <b>점선(LBA 경계) 아래는 "어느 logical block address에 read/write" 하는 단순 블록 서비스</b>이고, 그 위 File System이 동작해 파일·디렉토리를 만든다.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 2. 파일·디렉토리·inode ============ -->
+<section id="abst">
+  <h2><span class="ic">②</span> Abstractions: 파일 · inode · 디렉토리</h2>
+  <div class="sec-lead">사용자: 파일=이름 붙은 데이터. OS: 파일 ≈ inode. 디렉토리 = ⟨이름, inode#⟩ 목록인 특수 파일.</div>
+
+  <div class="box def"><span class="bl"></span><b>File</b> = persistent storage에 기록된 <b>이름 붙은(named) 관련 정보의 집합</b>. 모든 파일은 연관된 <b>inode number(internal file ID)</b>를 가진다. inode number는 <b>주어진 시점에 하나의 file system 안에서 unique</b>.</div>
+
+  <div class="box prof"><span class="bl"></span>"파일은 각자 고유의 inode number를 가져요 — 사람으로 치면 <b>주민번호</b>. 그래서 <b>파일과 inode는 거의 같다고 생각해도 돼요.</b>" inode = 파일의 메타데이터 + 데이터(block) 위치를 묶은 실체. <b>이름</b>은 단지 디렉토리가 그 inode에 붙여주는 것.</div>
+
+  <div class="box trap"><span class="bl"></span><b>unique의 범위 함정:</b> inode number는 <b>하나의 파일 시스템 안에서만</b> unique. 한 컴퓨터엔 FS가 여럿(hard disk용, USB 메모리용 등). <b>서로 다른 file system끼리는 같은 inode number를 가질 수 있다.</b> "전 시스템에서 unique" 같은 진술은 X.</div>
+
+  <div class="box ex"><span class="bl"></span><b>왜 여러 FS?</b> 하드디스크에 mount된 FS, USB 메모리를 꽂으면 USB 안에 자체 FS가 또 하나 생김. 그래서 inode number의 유일성은 "그 FS 안에서"로 제한된다.</div>
+
+  <h3>디렉토리 = ⟨file name, inode number⟩의 리스트</h3>
+  <div class="box def"><span class="bl"></span><b>Directory</b> = 파일들을 structured way로 organize하는 수단. 구현 관점에서는 <b>user-readable 파일 이름 → inode number를 매핑하는 특수 파일</b> — 즉 <b>⟨file name, inode number⟩ tuple의 리스트</b>. (Unix 계열에서 디렉토리는 결국 "파일", 텍스트 파일처럼 그 내용에 이름·번호가 적혀 있다.) 디렉토리 안에 디렉토리를 넣어 <b>hierarchical directory tree</b>를 만든다.</div>
+
+  <div class="box key"><span class="bl"></span>"디렉토리 안에 디렉토리/파일을 넣는다"의 실체 = 그 디렉토리 파일의 내용에 <b>이름과 inode 번호 한 줄을 추가</b>하는 것. <b>디렉토리도 결국 하나의 파일(자기 inode를 가짐)</b>이고, 그 안에 자식들의 ⟨이름, inode#⟩만 적혀 있을 뿐. 그래서 재귀적 트리가 "아무것도 아닌" 단순한 구조로 만들어진다.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 320" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <!-- root directory file -->
+    <text x="120" y="24" text-anchor="middle" font-weight="700" fill="#28409b">root "/" (inode 2)</text>
+    <text x="120" y="40" text-anchor="middle" font-size="10.5" fill="#46505f">디렉토리 = 파일</text>
+    <g font-size="12">
+      <rect x="40" y="50" width="160" height="26" fill="#eaf0ff" stroke="#3a5bd9"/><text x="50" y="68" fill="#1f2733">foo</text><text x="190" y="68" text-anchor="end" font-weight="700" fill="#28409b">20</text>
+      <rect x="40" y="76" width="160" height="26" fill="#fff" stroke="#94a3b8"/><text x="50" y="94" fill="#1f2733">etc</text><text x="190" y="94" text-anchor="end" fill="#46505f">7</text>
+    </g>
+    <text x="120" y="120" text-anchor="middle" font-size="10.5" fill="#46505f">⟨name, inode#⟩ list</text>
+    <!-- arrow root->foo -->
+    <defs><marker id="a1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <line x1="200" y1="63" x2="290" y2="63" stroke="#2f9e44" stroke-width="2" marker-end="url(#a1)"/>
+    <text x="245" y="55" text-anchor="middle" font-size="10.5" fill="#2b8a3e">20번 = foo</text>
+    <!-- foo directory file -->
+    <text x="400" y="24" text-anchor="middle" font-weight="700" fill="#b5510a">foo (inode 20) — 디렉토리</text>
+    <g font-size="12">
+      <rect x="300" y="50" width="200" height="26" fill="#fff4e0" stroke="#f08c00"/><text x="312" y="68" fill="#1f2733">a</text><text x="488" y="68" text-anchor="end" font-weight="700" fill="#b5510a">10</text>
+      <rect x="300" y="76" width="200" height="26" fill="#fff4e0" stroke="#f08c00"/><text x="312" y="94" fill="#1f2733">b</text><text x="488" y="94" text-anchor="end" font-weight="700" fill="#b5510a">100</text>
+      <rect x="300" y="102" width="200" height="26" fill="#fff4e0" stroke="#f08c00"/><text x="312" y="120" fill="#1f2733">c</text><text x="488" y="120" text-anchor="end" font-weight="700" fill="#b5510a">30</text>
+    </g>
+    <!-- arrows to inodes -->
+    <defs><marker id="a2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#5f3dc4"/></marker></defs>
+    <line x1="500" y1="63" x2="585" y2="63" stroke="#5f3dc4" stroke-width="2" marker-end="url(#a2)"/>
+    <line x1="500" y1="89" x2="585" y2="155" stroke="#5f3dc4" stroke-width="2" marker-end="url(#a2)"/>
+    <line x1="500" y1="115" x2="585" y2="247" stroke="#5f3dc4" stroke-width="2" marker-end="url(#a2)"/>
+    <!-- inodes (actual files) -->
+    <g font-size="11.5">
+      <rect x="590" y="50" width="110" height="40" rx="6" fill="#f1ecfe" stroke="#5f3dc4"/><text x="645" y="68" text-anchor="middle" font-weight="700" fill="#3d2a8c">inode 10</text><text x="645" y="83" text-anchor="middle" fill="#46505f" font-size="10">a 의 데이터</text>
+      <rect x="590" y="140" width="110" height="40" rx="6" fill="#f1ecfe" stroke="#5f3dc4"/><text x="645" y="158" text-anchor="middle" font-weight="700" fill="#3d2a8c">inode 100</text><text x="645" y="173" text-anchor="middle" fill="#46505f" font-size="10">b 의 데이터</text>
+      <rect x="590" y="230" width="110" height="40" rx="6" fill="#f1ecfe" stroke="#5f3dc4"/><text x="645" y="248" text-anchor="middle" font-weight="700" fill="#3d2a8c">inode 30</text><text x="645" y="263" text-anchor="middle" fill="#46505f" font-size="10">c 의 데이터</text>
+    </g>
+    <text x="360" y="300" text-anchor="middle" font-size="11.5" fill="#46505f">/foo/a → root에서 foo(20) → foo 안에서 a(10) → inode 10 = 파일의 실체</text>
+  </svg>
+  <figcaption><b>그림 17-2.</b> 디렉토리 = ⟨이름, inode#⟩ tuple 리스트인 파일. root는 foo가 inode 20임을 알려주고, foo(=디렉토리 파일)를 열면 a→10, b→100, c→30이 적혀 있다. <b>이름은 디렉토리 안에서만 의미를 갖고, 진짜 파일은 inode</b>.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 3. 매핑 / 메타데이터 ============ -->
+<section id="basics">
+  <h2><span class="ic">③</span> File System = Mapping 문제 · 메타데이터(inode)</h2>
+  <div class="sec-lead">⟨filename, data, metadata⟩ → ⟨a set of blocks⟩. inode에 무엇이 들어가고, 이름→inode→data block을 어떻게 찾는가.</div>
+
+  <h3>파일의 구성 요소</h3>
+  <ul>
+    <li><b>File contents(data)</b>: sequence of bytes. 파일 시스템은 내용이 뭔지(바이너리/암호화 등) <b>신경 쓰지 않음</b> — 그냥 byte array로 디스크에 저장.</li>
+    <li><b>File attributes (metadata = inode)</b>: file size, owner, <b>access control list(ACL)</b>(rwx u/g/o), timestamps, <b>block locations</b> 등. block location = 그 파일의 실제 데이터가 저장된 섹터/블록 위치 포인터들.</li>
+    <li><b>File name</b>: 정확히는 그 디렉토리에 속한 이름. <b>full pathname</b> = root부터 그 파일까지 경로상의 모든 디렉토리를 포함(예 <span class="code" style="display:inline;padding:2px 6px">open("/etc/passwd", O_RDONLY)</span>에서 파일 이름은 passwd지만 full pathname은 /etc/passwd).</li>
+  </ul>
+
+  <div class="box key"><span class="bl"></span><b>이름 → 데이터로 찾아가는 흐름:</b> 이름 → (속한 <b>디렉토리</b>에서 ⟨name, inode#⟩ 조회) → <b>inode number</b> → (FS 규칙으로 inode가 저장된 섹터 찾기) → <b>inode</b> → (inode 안의 <b>block location</b>) → 실제 <b>data block(섹터)</b>. 그래서 파일 시스템은 <b>mapping 문제</b>: ⟨filename, data, metadata⟩ → ⟨a set of blocks⟩.</div>
+
+  <div class="box note"><span class="bl"></span><b>block vs sector:</b> 하드디스크는 <b>512B 섹터</b>를 쓰지만, 파일 시스템은 보통 섹터 <b>8개를 묶어 4KB block</b>을 단위로 쓴다(사실상 표준). 요즘 SSD/HDD는 섹터 자체가 4KB로 커지기도 하지만 block은 여전히 4KB.</div>
+
+  <h3>POSIX inode 속성(메타데이터 목록)</h3>
+  <div class="box def"><span class="bl"></span>POSIX 표준의 <b>inode</b>가 담는 것:
+    <ul>
+      <li><b>File type</b>: regular / directory / char·block device / FIFO / symbolic link …</li>
+      <li>파일을 담은 <b>Device ID</b>, 이 파일의 <b>inode number</b></li>
+      <li><b>Access permission</b>: owner(u)/group(g)/others(o)의 rwx</li>
+      <li><b>Number of hard links</b> ← (link 절에서 핵심)</li>
+      <li><b>User ID / group ID</b> of owner, <b>file size in bytes</b>, 할당된 <b>512B block 개수</b></li>
+      <li>timestamp: <b>atime</b>(접근) / <b>mtime</b>(수정) / <b>ctime</b>(status change)</li>
+    </ul></div>
+
+  <div class="box note"><span class="bl"></span><b>설계 이슈(다음 챕터 18에서 구현):</b> ① 메타데이터에 무엇을 저장? ② <b>pathname → metadata</b>(inode) locate? ③ <b>⟨metadata, offset⟩ → data block</b> 찾기(hash/B-tree류)? ④ allocation/reclamation/<b>free space management</b>(같은 파일 블록은 인접하게!) ⑤ <b>crash recovery</b>(power failure에도 reliable). 목표 = Performance · Reliability · Scalability.</div>
+</section>
+
+<!-- ============ 4. POSIX API ============ -->
+<section id="api">
+  <h2><span class="ic">④</span> File Operations — POSIX API (system calls)</h2>
+  <div class="sec-lead">파일/inode 접근용 시스템 콜. 친숙한 open/read/write/close 외에 stat·lseek·fsync·unlink·rename·link·mount까지.</div>
+
+  <span class="code"><span class="k">int</span> open(<span class="k">char</span> *pathname, <span class="k">int</span> flags, mode_t mode);   <span class="c">// 파일 열기(없으면 O_CREAT)</span>
+<span class="k">int</span> creat(<span class="k">char</span> *pathname, mode_t mode);             <span class="c">// 파일 생성</span>
+ssize_t read(<span class="k">int</span> fd, <span class="k">void</span> *buf, size_t count);     <span class="c">// fd에서 읽기</span>
+ssize_t write(<span class="k">int</span> fd, <span class="k">void</span> *buf, size_t count);    <span class="c">// fd로 쓰기</span>
+off_t lseek(<span class="k">int</span> fd, off_t offset, <span class="k">int</span> whence);   <span class="c">// file position(offset) 이동</span>
+<span class="k">int</span> close(<span class="k">int</span> fd);                                <span class="c">// 닫기</span>
+<span class="k">int</span> fsync(<span class="k">int</span> fd);                                <span class="c">// dirty data+metadata를 disk media까지 flush</span>
+<span class="k">int</span> rename(<span class="k">char</span> *oldpath, <span class="k">char</span> *newpath);     <span class="c">// 이름 변경(디렉토리 엔트리 수정)</span>
+<span class="k">int</span> unlink(<span class="k">char</span> *pathname);                      <span class="c">// 파일 "삭제" = 디렉토리 엔트리 제거(link count--)</span>
+<span class="k">int</span> stat(<span class="k">char</span> *path, <span class="k">struct</span> stat *buf);       <span class="c">// 메타데이터(POSIX inode) 읽기</span>
+<span class="k">int</span> link(<span class="k">char</span> *oldpath, <span class="k">char</span> *newpath);       <span class="c">// hard link 생성</span>
+<span class="k">int</span> symlink(<span class="k">char</span> *oldpath, <span class="k">char</span> *newpath);    <span class="c">// symbolic(soft) link 생성</span>
+<span class="k">int</span> mount(<span class="k">char</span> *source, <span class="k">char</span> *target, <span class="k">char</span> *fstype, <span class="k">unsigned</span> <span class="k">long</span> flags, <span class="k">void</span> *data);
+<span class="k">int</span> umount(<span class="k">char</span> *target);</span>
+
+  <div class="box ex"><span class="bl"></span><b>stat</b>: 파일 이름을 주면 그 파일의 <b>POSIX inode(메타데이터)를 읽어옴</b>. (fd로 읽는 버전 = <b>fstat(int fd, …)</b>.) <br><b>lseek</b>: file position(offset)을 이동(whence = SEEK_SET/CUR/END). <br><b>rename</b>: 디렉토리 엔트리의 이름만 바꿔치기. <br><b>퀴즈(교수님):</b> "파일을 delete하는 시스템 콜은?" → 정답 <b>unlink</b> (delete가 아님! — link 절 참고).</div>
+
+  <div class="box prof"><span class="bl"></span>"<b>file descriptor</b>라고 하면 파일을 describe하는 구조체 같지만, 애플리케이션이 받는 건 <b>숫자뿐</b>. 진짜 descriptor는 OS 내부에 있고, 우리가 받는 숫자는 그 테이블의 <b>인덱스(행 번호)</b>예요." → 다음 절에서 그 내부 구조.</div>
+</section>
+
+<!-- ============ 5. fd → open file table → v-node ============ -->
+<section id="fd">
+  <h2><span class="ic">⑤</span> Open File 표현: descriptor table → open file table → v-node ★</h2>
+  <div class="sec-lead">교수님이 가장 오래 설명한 핵심. fd는 숫자(인덱스)일 뿐. 내부는 3단 구조이며 "무엇이 어디에서 공유되는가"가 시험 함정.</div>
+
+  <div class="box def"><span class="bl"></span><b>3단 구조</b>
+    <ul>
+      <li><b>Descriptor table</b> — <b>프로세스마다 1개</b>. fd 0/1/2/3…의 각 칸에는 open file table 엔트리를 가리키는 <b>포인터</b>가 들어있다. <b>open()이 리턴하는 숫자 = 이 테이블의 인덱스(행 번호)</b>.</li>
+      <li><b>Open file table</b> — <b>모든 프로세스가 공유하는 시스템 전역 테이블</b>. open할 때마다 엔트리가 생긴다. 엔트리에 <b>file position(offset)</b>, <b>refcnt</b>가 들어있다.</li>
+      <li><b>v-node table</b> — <b>시스템 전역</b>. 파일을 열면 그 <b>inode를 메모리에 캐싱</b>한 것이 <b>v-node</b>(실제 inode는 disk에 있지만 매번 disk 접근은 느리므로 메모리에 올림). file access·file size·file type 등(stat struct 정보).</li>
+    </ul>
+  </div>
+
+  <div class="box key"><span class="bl"></span><b>어디에 무엇이 저장되나(핵심 구분):</b> <b>offset(file position)</b>은 <b>open file table 엔트리</b>에 → "어떻게 열어 쓰고 있나"는 open한 파일마다 다름. <b>파일의 메타데이터·디스크상 위치</b>는 <b>v-node(inode)</b>에 → "이 파일이 disk 어디에 있나"는 파일 본질. lseek로 움직이는 커서는 open file 엔트리에 저장된다.</div>
+
+  <h3>같은 파일을 두 번 open하면? (File Sharing)</h3>
+  <div class="box trap"><span class="bl"></span>같은 파일을 (같은 프로세스가) <b>두 번 open</b> → fd 2개. <b>open file table 엔트리는 각자 따로 생성</b>(그래서 <b>offset이 서로 독립</b>!) 하지만 그들이 가리키는 <b>v-node는 동일한 것을 공유</b>(같은 파일이므로). 즉 <b>"공유되는 건 v-node, offset은 따로"</b>가 정답. "같은 파일을 두 번 열면 offset도 공유된다"는 진술은 <b>X</b>(그건 fork/dup의 경우).</div>
+
+  <figure>
+  <svg viewBox="0 0 720 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <text x="120" y="18" text-anchor="middle" font-weight="700" fill="#28409b">Descriptor table</text><text x="120" y="32" text-anchor="middle" font-size="10" fill="#46505f">[프로세스별]</text>
+    <text x="370" y="18" text-anchor="middle" font-weight="700" fill="#b5510a">Open file table</text><text x="370" y="32" text-anchor="middle" font-size="10" fill="#46505f">[전역 공유] offset 보관</text>
+    <text x="620" y="18" text-anchor="middle" font-weight="700" fill="#5f3dc4">v-node table</text><text x="620" y="32" text-anchor="middle" font-size="10" fill="#46505f">[전역 공유] = inode 캐시</text>
+    <!-- fd table -->
+    <g>
+      <rect x="50" y="44" width="140" height="24" fill="#fff" stroke="#94a3b8"/><text x="58" y="61" fill="#46505f">fd 0 stdin</text>
+      <rect x="50" y="68" width="140" height="24" fill="#fff" stroke="#94a3b8"/><text x="58" y="85" fill="#46505f">fd 1 stdout</text>
+      <rect x="50" y="92" width="140" height="24" fill="#fff" stroke="#94a3b8"/><text x="58" y="109" fill="#46505f">fd 2 stderr</text>
+      <rect x="50" y="116" width="140" height="24" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="2"/><text x="58" y="133" fill="#1f2733" font-weight="700">fd 3 → openA</text>
+      <rect x="50" y="140" width="140" height="24" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="2"/><text x="58" y="157" fill="#1f2733" font-weight="700">fd 4 → openB</text>
+    </g>
+    <text x="120" y="184" text-anchor="middle" font-size="10.5" fill="#46505f">같은 foo.txt 두 번 open</text>
+    <!-- open file table -->
+    <g>
+      <rect x="270" y="100" width="200" height="56" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="280" y="120" font-weight="700" fill="#b5510a">엔트리 A</text><text x="280" y="138" fill="#1f2733">File pos = 0</text><text x="280" y="152" fill="#46505f" font-size="11">refcnt=1</text>
+      <rect x="270" y="168" width="200" height="56" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="280" y="188" font-weight="700" fill="#b5510a">엔트리 B</text><text x="280" y="206" fill="#1f2733">File pos = 100</text><text x="280" y="220" fill="#46505f" font-size="11">refcnt=1</text>
+    </g>
+    <!-- v-node -->
+    <rect x="550" y="120" width="150" height="84" rx="8" fill="#f1ecfe" stroke="#5f3dc4" stroke-width="2"/><text x="625" y="142" text-anchor="middle" font-weight="700" fill="#3d2a8c">v-node (foo.txt)</text><text x="560" y="162" fill="#46505f" font-size="11">file access · size</text><text x="560" y="178" fill="#46505f" font-size="11">file type</text><text x="560" y="194" fill="#46505f" font-size="11">block locations</text>
+    <!-- arrows fd->open -->
+    <defs><marker id="b1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#3a5bd9"/></marker>
+    <marker id="b2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#f08c00"/></marker></defs>
+    <line x1="190" y1="128" x2="268" y2="120" stroke="#3a5bd9" stroke-width="2" marker-end="url(#b1)"/>
+    <line x1="190" y1="152" x2="268" y2="190" stroke="#3a5bd9" stroke-width="2" marker-end="url(#b1)"/>
+    <!-- open->vnode both share -->
+    <line x1="470" y1="124" x2="548" y2="150" stroke="#f08c00" stroke-width="2" marker-end="url(#b2)"/>
+    <line x1="470" y1="192" x2="548" y2="172" stroke="#f08c00" stroke-width="2" marker-end="url(#b2)"/>
+    <text x="510" y="250" text-anchor="middle" font-size="11" fill="#c92a2a" font-weight="700">두 엔트리 → 같은 v-node 공유 (offset만 따로!)</text>
+  </svg>
+  <figcaption><b>그림 17-3.</b> 같은 파일 두 번 open: descriptor 2개 → open file table 엔트리 2개(<b>offset 독립</b>) → <b>같은 v-node 공유</b>. v-node가 그 파일이 disk 어디에 있는지를 안다.</figcaption>
+  </figure>
+
+  <div class="box note"><span class="bl"></span><b>Race condition:</b> 한 프로세스의 여러 스레드가 같은 fd로 동시에 read/write하면 offset에서 race condition 발생. OS는 system call이 race로부터 안전하도록 설계되어 있고, xv6도 <b>inode/v-node에 lock</b>을 걸어 한 명만 접근, 끝나면 unlock한다(PA4에서 이런 동시 접근 안전성을 구현).</div>
+</section>
+
+<!-- ============ 6. fork ============ -->
+<section id="fork">
+  <h2><span class="ic">⑥</span> How Processes Share Files: fork ★</h2>
+  <div class="sec-lead">fork 시 child는 descriptor table을 복제하지만, 그것이 가리키는 open file 엔트리는 부모와 공유 → offset까지 공유된다.</div>
+
+  <div class="box key"><span class="bl"></span><b>fork</b>: child는 parent의 open files를 inherit한다. child의 descriptor table은 parent와 같고(같은 open file table 엔트리를 가리킴), 각 엔트리의 <b>refcnt에 +1</b>. 즉 <b>parent·child가 같은 open file table 엔트리(=같은 offset)를 공유</b>한다 → 한쪽이 read/write로 offset을 움직이면 다른 쪽도 영향받아 <b>file position 충돌</b>이 생길 수 있다.</div>
+
+  <div class="box trap"><span class="bl"></span><b>함정 — 무엇이 공유되나:</b> fork는 <b>open file table 엔트리 자체</b>를 공유한다(refcnt 증가). 그래서 <b>offset(file position)이 공유</b>됨. 반면 <b>같은 파일을 독립적으로 두 번 open</b>한 경우엔 엔트리가 따로라 offset이 독립. "fork한 자식은 offset이 부모와 독립이다" → <b>X</b>.</div>
+
+  <div class="box ex"><span class="bl"></span><b>FD_CLOEXEC:</b> offset 공유나 fd 상속을 원치 않으면, <b>fcntl로 FD_CLOEXEC 플래그를 설정</b> → 그 fd는 <b>exec 시 자동으로 닫힘</b>. (참고: open files는 <b>exec를 거쳐도 그대로 유지</b>되는 게 기본 — close하고 싶을 때만 CLOEXEC.)</div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <!-- parent fd -->
+    <text x="110" y="18" text-anchor="middle" font-weight="700" fill="#28409b">Parent fd table</text>
+    <rect x="50" y="28" width="120" height="22" fill="#eaf0ff" stroke="#3a5bd9"/><text x="58" y="44" fill="#1f2733">fd 3</text>
+    <!-- child fd -->
+    <text x="110" y="118" text-anchor="middle" font-weight="700" fill="#2b8a3e">Child fd table (복제)</text>
+    <rect x="50" y="128" width="120" height="22" fill="#e8f8ec" stroke="#2f9e44"/><text x="58" y="144" fill="#1f2733">fd 3</text>
+    <!-- shared open file entry -->
+    <rect x="330" y="70" width="200" height="64" rx="7" fill="#fff4e0" stroke="#f08c00" stroke-width="2"/><text x="430" y="92" text-anchor="middle" font-weight="700" fill="#b5510a">open file 엔트리 (공유)</text><text x="345" y="112" fill="#1f2733">File pos (offset) — 공유!</text><text x="345" y="128" fill="#c92a2a" font-weight="700">refcnt = 2 (fork로 +1)</text>
+    <!-- vnode -->
+    <rect x="580" y="78" width="120" height="48" rx="8" fill="#f1ecfe" stroke="#5f3dc4"/><text x="640" y="100" text-anchor="middle" font-weight="700" fill="#3d2a8c">v-node</text><text x="640" y="116" text-anchor="middle" font-size="10.5" fill="#46505f">(inode 캐시)</text>
+    <defs><marker id="c1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#f08c00"/></marker></defs>
+    <line x1="170" y1="39" x2="328" y2="90" stroke="#3a5bd9" stroke-width="2" marker-end="url(#c1)"/>
+    <line x1="170" y1="139" x2="328" y2="118" stroke="#2f9e44" stroke-width="2" marker-end="url(#c1)"/>
+    <line x1="530" y1="102" x2="578" y2="102" stroke="#f08c00" stroke-width="2" marker-end="url(#c1)"/>
+    <text x="360" y="200" text-anchor="middle" font-size="11.5" fill="#c92a2a" font-weight="700">parent·child가 같은 엔트리 → offset 공유 → 한쪽 write가 다른 쪽 offset 이동</text>
+    <text x="360" y="222" text-anchor="middle" font-size="11" fill="#46505f">원치 않으면 fcntl로 FD_CLOEXEC (exec 시 fd 닫힘)</text>
+  </svg>
+  <figcaption><b>그림 17-4.</b> fork 후 — child의 table은 parent와 같고 각 open file 엔트리의 refcnt가 +1. <b>같은 엔트리를 공유 → offset 공유</b>. (dup도 동일하게 엔트리를 공유한다.)</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 7. hard vs soft link ============ -->
+<section id="link">
+  <h2><span class="ic">⑦</span> Hard Link vs Symbolic(Soft) Link ★ — link count & 삭제</h2>
+  <div class="sec-lead">교수님이 "생각보다 어렵다"며 오래 강조한 부분. 파일=inode, 이름=디렉토리가 inode에 거는 link. unlink는 삭제가 아니라 link 제거.</div>
+
+  <div class="box prof"><span class="bl"></span>"파일은 정확히 <b>inode</b>예요(메타데이터+data block). <b>파일 이름은 어느 디렉토리 안에서 그 이름에 그 inode를 연결(link)</b>시켜 주는 것뿐. 그래서 <b>파일 이름과 파일은 one-to-one이 아니다</b> — 한 inode에 여러 이름이 link될 수 있어요."</div>
+
+  <h3>Hard link</h3>
+  <div class="box def"><span class="bl"></span><b>Hard link</b> <span class="code" style="display:inline;padding:2px 6px">$ ln old.txt new.txt</span> — 두 pathname이 <b>같은 inode number</b>를 가리킴. 어느 이름이 "원본"인지 <b>구분 불가</b>(둘 다 동등). inode가 <b>hard link 개수(link count)</b>를 유지. <b>unlink하면 link count가 감소</b>하고, <b>link count == 0이 될 때만 inode(파일 실체)가 제거</b>됨. <b>file system 경계를 넘어서는 동작하지 않음</b>(다른 FS의 inode를 가리킬 수 없음).</div>
+
+  <div class="box key"><span class="bl"></span><b>unlink = 삭제가 아니다.</b> unlink는 <b>디렉토리 엔트리(directory entry)를 지우고 link count를 1 줄이는 것</b>. 디렉토리에서 그 이름이 사라질 뿐. <b>link count가 0이 되는 순간에만</b> 비로소 파일 자체(inode + data)를 파일 시스템에서 진짜 삭제한다. 다른 이름이 아직 남아 있으면 데이터는 살아있다.</div>
+
+  <div class="box ex"><span class="bl"></span><b>(수업 시연)</b> 한 inode에 이름 2개가 link됨 → link count = 2. 왼쪽 이름 unlink → count 1(데이터 살아있음). 오른쪽도 unlink → count 0 → <b>그때 파일 진짜 삭제</b>. "디렉토리 정보만 지우고 데이터는 살아있는 것 아니냐?"는 학생 질문의 답: <b>마지막 link가 사라질 때 데이터까지 회수</b>된다.</div>
+
+  <h3>Symbolic (soft) link</h3>
+  <div class="box def"><span class="bl"></span><b>Symbolic(soft) link</b> <span class="code" style="display:inline;padding:2px 6px">$ ln -s old.txt new.txt</span> — 새 파일은 <b>자기만의 inode를 가진 별도 파일</b>이고, 그 <b>내용에 다른 파일/디렉토리의 경로(절대 또는 상대 pathname)를 담는다</b>. 접근하면 그 경로를 따라 원본을 찾아감. Windows의 <b>"바로가기(shortcut)"</b>에 해당. (원본이 사라지면 dangling link.)</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>구분</th><th>Hard link (<code>ln</code>)</th><th>Symbolic(Soft) link (<code>ln -s</code>)</th></tr>
+    <tr><td>별도 inode?</td><td class="no">아님 — <b>같은 inode#를 공유</b></td><td class="ok"><b>별도 inode</b>(자기 파일)를 가짐</td></tr>
+    <tr><td>내용</td><td>(이름이 같은 데이터를 가리킴)</td><td><b>대상의 경로 문자열</b>(절대/상대)</td></tr>
+    <tr><td>"원본" 구분</td><td>구분 <b>불가</b>(둘 다 동등)</td><td>원본/링크 구분됨(링크는 참조일 뿐)</td></tr>
+    <tr><td>link count에 영향</td><td><b>O</b> — inode의 link count 증가</td><td><b>X</b> — 원본 link count에 영향 없음</td></tr>
+    <tr><td>FS 경계</td><td class="no"><b>넘을 수 없음</b>(같은 FS만)</td><td class="ok">넘을 수 있음(경로만 저장)</td></tr>
+    <tr><td>대상 삭제 시</td><td>다른 hard link로 데이터 유지</td><td>링크가 깨짐(dangling)</td></tr>
+  </table></div>
+
+  <figure>
+  <svg viewBox="0 0 720 280" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <!-- HARD LINK left -->
+    <text x="180" y="20" text-anchor="middle" font-weight="700" fill="#2b8a3e">Hard link — 같은 inode 공유</text>
+    <rect x="40" y="40" width="120" height="30" rx="5" fill="#eaf0ff" stroke="#3a5bd9"/><text x="100" y="60" text-anchor="middle" fill="#1f2733">old.txt</text>
+    <rect x="40" y="90" width="120" height="30" rx="5" fill="#eaf0ff" stroke="#3a5bd9"/><text x="100" y="110" text-anchor="middle" fill="#1f2733">new.txt</text>
+    <rect x="220" y="58" width="120" height="64" rx="8" fill="#f1ecfe" stroke="#5f3dc4" stroke-width="2"/><text x="280" y="80" text-anchor="middle" font-weight="700" fill="#3d2a8c">inode 100</text><text x="280" y="98" text-anchor="middle" font-size="11" fill="#c92a2a" font-weight="700">link count = 2</text><text x="280" y="114" text-anchor="middle" font-size="10.5" fill="#46505f">data + metadata</text>
+    <defs><marker id="d1" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#5f3dc4"/></marker></defs>
+    <line x1="160" y1="55" x2="218" y2="78" stroke="#5f3dc4" stroke-width="2" marker-end="url(#d1)"/>
+    <line x1="160" y1="105" x2="218" y2="100" stroke="#5f3dc4" stroke-width="2" marker-end="url(#d1)"/>
+    <text x="180" y="150" text-anchor="middle" font-size="10.5" fill="#46505f">unlink old.txt → count 1 (데이터 살아있음)</text>
+    <text x="180" y="166" text-anchor="middle" font-size="10.5" fill="#c92a2a">둘 다 unlink → count 0 → inode 삭제</text>
+    <!-- divider -->
+    <line x1="360" y1="30" x2="360" y2="200" stroke="#cfd6e0" stroke-dasharray="4 4"/>
+    <!-- SOFT LINK right -->
+    <text x="540" y="20" text-anchor="middle" font-weight="700" fill="#b5510a">Soft link — 별도 inode + 경로 저장</text>
+    <rect x="400" y="50" width="120" height="44" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="460" y="68" text-anchor="middle" fill="#1f2733">link (inode 50)</text><text x="460" y="85" text-anchor="middle" font-size="10" fill="#b5510a">내용="/old.txt"</text>
+    <rect x="400" y="120" width="120" height="30" rx="5" fill="#eaf0ff" stroke="#3a5bd9"/><text x="460" y="140" text-anchor="middle" fill="#1f2733">old.txt</text>
+    <rect x="580" y="120" width="120" height="44" rx="8" fill="#f1ecfe" stroke="#5f3dc4"/><text x="640" y="140" text-anchor="middle" font-weight="700" fill="#3d2a8c">inode 100</text><text x="640" y="156" text-anchor="middle" font-size="10" fill="#46505f">link count = 1</text>
+    <defs><marker id="d2" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#f08c00"/></marker></defs>
+    <line x1="460" y1="94" x2="460" y2="118" stroke="#f08c00" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#d2)"/>
+    <text x="475" y="110" font-size="9.5" fill="#b5510a">경로 따라감</text>
+    <line x1="520" y1="135" x2="578" y2="140" stroke="#5f3dc4" stroke-width="2" marker-end="url(#d1)"/>
+    <text x="540" y="190" text-anchor="middle" font-size="10.5" fill="#46505f">link은 자기 inode를 가짐 · 원본 count에 영향 X</text>
+    <text x="540" y="206" text-anchor="middle" font-size="10.5" fill="#c92a2a">old.txt 삭제되면 dangling</text>
+  </svg>
+  <figcaption><b>그림 17-5.</b> Hard link(왼쪽) = 여러 이름이 <b>같은 inode</b>를 가리켜 link count를 올림 / Soft link(오른쪽) = <b>자기 inode를 가진 별도 파일</b>이 대상의 경로 문자열을 저장. 삭제 의미가 정반대로 작동.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 8. mount ============ -->
+<section id="mount">
+  <h2><span class="ic">⑧</span> File System Mounting</h2>
+  <div class="sec-lead">FS는 mount되어야 접근 가능. root FS 위에 USB 등 다른 FS가 트리로 붙는다.</div>
+
+  <div class="box def"><span class="bl"></span><b>Mounting</b>: 파일 시스템은 <b>mount되어야 프로세스가 접근 가능</b>. 부팅 시 <b>root file system</b>이 기본으로 있고, USB 등을 꽂으면 추가로 mount된다.
+    <ul>
+      <li><b>Windows</b>: drive letter로 (C:\, D:\, E:\…). USB 꽂으면 E drive로 mount.</li>
+      <li><b>Unix</b>: 기존의 <b>빈 디렉토리("mount point")</b>에 mount. 서로 다른 FS들이 <b>같은 트리</b>에 mount되어 <b>하나의 크고 단일한 directory tree</b>를 형성.</li>
+    </ul>
+  </div>
+
+  <div class="box key"><span class="bl"></span>그래서 <b>pathname을 따라가는 길에 실제로는 여러 file system을 거쳐갈 수 있다</b>(예: /users 까진 root FS, 그 아래 mount된 USB FS). <b>unmount</b>하면 그 가지가 트리에서 사라진다.</div>
+
+  <div class="box note"><span class="bl"></span><b>일반 개념상 mount point = any 디렉토리</b>가 될 수 있다(NTFS도 디렉토리 mount point 지원). Windows의 drive letter는 사용자 편의를 위해 specialize한 케이스. (여담: 여러 디스크를 묶는 개념은 <b>RAID</b>(Redundant Array of Independent Disks) — 이 수업 범위 밖.)</div>
+</section>
+
+<!-- ============ 9. pathname translation ============ -->
+<section id="path">
+  <h2><span class="ic">⑨</span> Pathname Translation (이름 → inode)</h2>
+  <div class="sec-lead">open("/a/b/c") 한 번이 내부에선 디렉토리를 한 단계씩 내려가며 inode를 찾는 긴 과정. 각 단계에서 permission check.</div>
+
+  <div class="box def"><span class="bl"></span><b>open("/a/b/c", …)</b> 처리:
+    <ul>
+      <li>root 디렉토리 "/" open (well-known, 항상 찾을 수 있음)</li>
+      <li>"/"에서 <b>directory entry "a"</b> 검색 → a의 위치(inode) 획득</li>
+      <li>디렉토리 "a" open → "b" 검색 → b의 위치 획득</li>
+      <li>디렉토리 "b" open → "c" 검색 → c의 위치 획득</li>
+      <li>파일 "c" open</li>
+      <li><b>각 단계마다 permission check</b> — 권한 없으면 거기서 멈춤</li>
+    </ul>
+  </div>
+
+  <div class="box note"><span class="bl"></span><b>directory entry</b> = 그 ⟨이름, inode#⟩ tuple의 정식 명칭. <b>절대(absolute) path</b>는 root에서, <b>상대(relative) path</b>는 현재 디렉토리에서 시작한다는 점만 다르고 단계 진행은 동일.</div>
+
+  <div class="box trap"><span class="bl"></span><b>성능 함정:</b> 각 단계에서 디렉토리/inode를 disk에서 읽으면 매우 느림. 그래서 OS는 <b>popular한 pathname prefix를 caching</b>한다 = <b>directory entry caching(dentry cache)</b>. /u/a/b/c, /u/a/b/d, …를 자주 쓰면 공통 prefix(/u, /u/a, /u/a/b)를 캐싱해 walk 단계를 생략. "pathname translation은 매번 모든 디렉토리를 disk에서 읽는다" → X(캐시됨).</div>
+
+  <figure>
+  <svg viewBox="0 0 720 200" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <defs><marker id="p1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <!-- steps -->
+    <rect x="20" y="70" width="110" height="44" rx="7" fill="#eaf0ff" stroke="#3a5bd9"/><text x="75" y="90" text-anchor="middle" font-weight="700" fill="#28409b">root "/"</text><text x="75" y="106" text-anchor="middle" font-size="10" fill="#46505f">"a"? → inode</text>
+    <line x1="130" y1="92" x2="170" y2="92" stroke="#2f9e44" stroke-width="2" marker-end="url(#p1)"/>
+    <rect x="172" y="70" width="110" height="44" rx="7" fill="#e8f8ec" stroke="#2f9e44"/><text x="227" y="90" text-anchor="middle" font-weight="700" fill="#2b8a3e">dir "a"</text><text x="227" y="106" text-anchor="middle" font-size="10" fill="#46505f">"b"? → inode</text>
+    <line x1="282" y1="92" x2="322" y2="92" stroke="#2f9e44" stroke-width="2" marker-end="url(#p1)"/>
+    <rect x="324" y="70" width="110" height="44" rx="7" fill="#fff4e0" stroke="#f08c00"/><text x="379" y="90" text-anchor="middle" font-weight="700" fill="#b5510a">dir "b"</text><text x="379" y="106" text-anchor="middle" font-size="10" fill="#46505f">"c"? → inode</text>
+    <line x1="434" y1="92" x2="474" y2="92" stroke="#2f9e44" stroke-width="2" marker-end="url(#p1)"/>
+    <rect x="476" y="70" width="120" height="44" rx="7" fill="#f1ecfe" stroke="#5f3dc4" stroke-width="2"/><text x="536" y="90" text-anchor="middle" font-weight="700" fill="#3d2a8c">file "c"</text><text x="536" y="106" text-anchor="middle" font-size="10" fill="#46505f">inode → open!</text>
+    <text x="300" y="40" text-anchor="middle" font-size="12" fill="#c92a2a" font-weight="700">각 단계: permission check ✓</text>
+    <text x="300" y="150" text-anchor="middle" font-size="11.5" fill="#1971c2">dentry cache: /u, /u/a, /u/a/b 같은 popular prefix를 캐싱해 단계 생략</text>
+  </svg>
+  <figcaption><b>그림 17-6.</b> open("/a/b/c") = 디렉토리를 한 칸씩 내려가며 ⟨이름→inode#⟩를 조회하는 walk. 단계마다 권한 검사, 자주 쓰는 prefix는 dentry cache로 가속.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 10. page cache / fsync ============ -->
+<section id="fsync">
+  <h2><span class="ic">⑩</span> Ensuring Persistence: page cache · fsync · fdatasync ★</h2>
+  <div class="sec-lead">write는 즉시 disk로 안 간다. page cache에 ~30초 버퍼링. fsync가 dirty data+metadata를 disk media까지 보장.</div>
+
+  <div class="box def"><span class="bl"></span>파일 시스템은 write를 <b>메모리의 page cache</b>에 버퍼링한다. 이유는 <b>성능</b>(메모리가 disk보다 훨씬 빠름). 리눅스는 보통 <b>최대 ~30초</b> 버퍼링하다가 disk에 flush. 그동안 <b>메모리 내용 ≠ disk 내용</b>(메모리가 dirty).</div>
+
+  <div class="box note"><span class="bl"></span><b>cache vs buffering 미묘한 차이:</b> <b>cache</b> = 다음 read를 빠르게 하려고 보관. <b>(write) buffering</b> = 쓰기를 disk까지 안 보내고 우선 메모리에만 모아둠. page cache는 둘 다 한다.</div>
+
+  <div class="box key"><span class="bl"></span><b>fsync(fd)</b> = file synchronize. 메모리(page cache)의 <b>dirty data를 disk에 flush</b>하고, <b>disk 내부의 write cache까지 media(자기 디스크 platter)에 완전히 쓰게</b> 명령. 게다가 <b>관련 메타데이터(예: 수정 시간)까지 함께 sync</b>한다. <b>fsync가 return하면 그 이전 수정이 영구 저장에 확실히 반영됐음이 보장</b>된다(return 전엔 보장 없음).</div>
+
+  <div class="box confuse"><span class="bl"></span><b>fsync vs fdatasync:</b> <b>fsync</b> = 수정된 데이터 + <b>메타데이터까지</b> 모두 sync. <b>fdatasync</b> = 수정된 <b>데이터</b>와 그 데이터를 sync하는 데 꼭 필요한 <b>최소한의 메타데이터만</b> sync(나머지 메타데이터는 생략). → fdatasync가 더 가볍다.</div>
+
+  <span class="code"><span class="k">int</span> fd = open(<span class="s">"foo"</span>, O_CREAT | O_WRONLY | O_TRUNC);
+<span class="k">int</span> rc = write(fd, buffer, size);   <span class="c">// 아직 page cache에만 (dirty)</span>
+rc = fsync(fd);                     <span class="c">// 여기 return하면 → disk media까지 반영 보장</span>
+close(fd);</span>
+
+  <figure>
+  <svg viewBox="0 0 700 200" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <rect x="30" y="60" width="150" height="70" rx="8" fill="#eaf0ff" stroke="#3a5bd9"/><text x="105" y="86" text-anchor="middle" font-weight="700" fill="#28409b">App write()</text><text x="105" y="106" text-anchor="middle" font-size="10.5" fill="#46505f">buffer</text>
+    <rect x="230" y="50" width="170" height="90" rx="8" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="315" y="76" text-anchor="middle" font-weight="700" fill="#2b8a3e">Page Cache (메모리)</text><text x="315" y="96" text-anchor="middle" font-size="10.5" fill="#c92a2a">dirty (~30초 버퍼링)</text><text x="315" y="112" text-anchor="middle" font-size="10.5" fill="#46505f">data + metadata</text>
+    <rect x="460" y="40" width="100" height="50" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="510" y="62" text-anchor="middle" font-weight="700" fill="#b5510a">disk write</text><text x="510" y="78" text-anchor="middle" font-size="10" fill="#46505f">cache(buffer)</text>
+    <rect x="600" y="40" width="80" height="120" rx="6" fill="#46505f"/><text x="640" y="96" text-anchor="middle" fill="#fff" font-weight="700">platter</text><text x="640" y="114" text-anchor="middle" fill="#cfd6e0" font-size="9.5">(media)</text>
+    <defs><marker id="f1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <line x1="180" y1="95" x2="228" y2="95" stroke="#2f9e44" stroke-width="2" marker-end="url(#f1)"/>
+    <line x1="400" y1="85" x2="458" y2="70" stroke="#e03131" stroke-width="2.5" marker-end="url(#f1)"/>
+    <line x1="560" y1="70" x2="598" y2="80" stroke="#e03131" stroke-width="2.5" marker-end="url(#f1)"/>
+    <text x="500" y="150" text-anchor="middle" font-size="12" fill="#c92a2a" font-weight="700">fsync = 빨강 화살표 전체를 강제 → platter까지 도달 보장</text>
+  </svg>
+  <figcaption><b>그림 17-7.</b> write는 page cache까지만 갈 수 있다(dirty). fsync는 page cache → disk 내부 write cache → platter(media)까지, 데이터와 메타데이터 모두를 강제로 내려보낸다.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 11. consistency semantics ============ -->
+<section id="cons">
+  <h2><span class="ic">⑪</span> Consistency Semantics (공유 시 수정이 언제 보이나)</h2>
+  <div class="sec-lead">여러 프로세스가 동시에 연 파일에서 한쪽 수정이 다른 쪽에 보이는지를 정하는 규칙. "보인다/안 보인다"는 둘 다 경우에 따라 맞다.</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>Semantic</th><th>수정이 언제 보이나</th></tr>
+    <tr><td><b>Unix semantics</b></td><td>한 프로세스의 write가 <b>동시에 연 다른 프로세스에 즉시(immediately) 보임</b>. (우리가 흔히 쓰는 FS. 구현이 복잡한 편.)</td></tr>
+    <tr><td><b>AFS session semantics</b></td><td>open한 파일의 write가 <b>즉시 안 보임</b>. 수정한 쪽이 <b>close</b>한 뒤, <b>그 다음에 open한(later) 세션</b>에서만 변경이 보임.</td></tr>
+    <tr><td><b>Immutable-shared-files</b></td><td>creator가 파일을 <b>shared로 선언하면 더 이상 수정 불가(immutable)</b>. immutable이 되어야 다른 쪽이 share/볼 수 있음.</td></tr>
+  </table></div>
+
+  <div class="box ex"><span class="bl"></span><b>예:</b> A가 A.txt를 read/write로 열어 수정 중. B가 같은 파일을 read/write로 열었을 때 A의 수정이 보이나? <b>Unix</b> → 바로 보임. <b>AFS session</b> → A가 close하고 B가 그 후 open해야 보임.</div>
+
+  <div class="box note"><span class="bl"></span>디테일을 다 외울 필요는 없고 "이런 규칙이 여러 개 있구나" 정도면 충분(교수님). 우리가 쓰는 FS는 주로 <b>Unix semantics</b>(수정 즉시 보임).</div>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[3단 구조 O/X·매칭]</b> descriptor table(프로세스별) → open file table(전역, <b>offset·refcnt</b>) → v-node(전역, inode 캐시). <b>offset은 open file 엔트리</b>, 메타데이터/디스크 위치는 v-node. "offset이 v-node에 있다" → X.</li>
+    <li><b>[공유 함정 ★]</b> <b>같은 파일 두 번 open</b> = 엔트리 따로(offset 독립) + v-node 공유. <b>fork/dup</b> = 같은 엔트리 공유(<b>offset 공유</b>, refcnt+1). "fork한 자식은 offset이 독립" → X. "같은 파일 두 번 열면 offset 공유" → X.</li>
+    <li><b>[fork]</b> exec를 거쳐도 open files 유지. 닫고 싶으면 <b>fcntl로 FD_CLOEXEC</b>.</li>
+    <li><b>[inode O/X]</b> inode number는 <b>한 file system 안에서만 unique</b>(다른 FS는 같은 번호 가능). 파일 ≈ inode.</li>
+    <li><b>[link ★]</b> <b>unlink ≠ 즉시 삭제</b>. unlink = 디렉토리 엔트리 제거 + link count--; <b>count==0일 때만</b> inode 삭제. Hard link=같은 inode#·FS 경계 못 넘음·원본 구분 불가. Soft link=별도 inode·경로 저장·FS 경계 넘음·원본 link count 영향 X.</li>
+    <li><b>[fsync]</b> fsync = dirty data + 메타데이터를 disk media(platter)까지 + disk write cache flush. return하면 영구화 보장. <b>fdatasync</b>는 메타데이터 대부분 생략.</li>
+    <li><b>[pathname]</b> open("/a/b/c") = 디렉토리 단계별 walk + <b>각 단계 permission check</b>. popular prefix는 <b>dentry cache</b>로 가속.</li>
+    <li><b>[serve/매칭]</b> File System Layers 순서: syscall(POSIX API) → File System → Generic Block Layer → Device Driver → Disk interrupt handler. 이 아래가 block interface(LBA).</li>
+    <li><b>[consistency 매칭]</b> Unix=즉시 / AFS session=close 후 다음 open / Immutable-shared=선언 후 수정 불가.</li>
+    <li><b>꼭 외울 것:</b> 디렉토리 = ⟨name, inode#⟩ 리스트인 특수 파일 · block=512B 섹터 8개=4KB · page cache 버퍼링 ~30초 · POSIX inode 속성(type/devID/inode#/perm/<b>hard link 수</b>/uid·gid/size/512B블록수/atime·mtime·ctime).</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">공유 함정 ★</span><span class="qpts">±4</span></div>
+    <div class="qbody">한 프로세스가 같은 파일 <code>foo.txt</code>를 <b>두 번 open</b>해 fd 3, fd 4를 받았다. 이때 fd 3으로 lseek하여 offset을 옮기면 <b>fd 4의 offset도 함께 바뀐다.</b></div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 두 번 open하면 <b>open file table 엔트리가 각각 따로</b> 생겨 <b>offset은 독립</b>. v-node만 공유된다.</div>
+      <div class="expl"><div class="step"><b>왜</b> offset(file position)은 open file table 엔트리에 저장됨. 독립 open = 독립 엔트리.</div><div class="step"><b>함정</b> offset이 공유되는 건 <b>fork/dup</b>처럼 같은 엔트리를 가리킬 때. open을 따로 두 번 한 것과 혼동시키는 전형적 함정.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">fork 함정 ★</span><span class="qpts">±4</span></div>
+    <div class="qbody">부모가 파일을 open한 뒤 <b>fork</b>하면, 부모와 자식의 fd는 같은 open file table 엔트리를 가리키므로 <b>file offset이 공유</b>되고, 한쪽의 write가 다른 쪽 offset에 영향을 준다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-yes">O</span> 맞다. fork는 같은 open file 엔트리를 공유(refcnt+1)하여 <b>offset 공유</b>.</div>
+      <div class="expl"><div class="step"><b>왜</b> child의 descriptor table은 parent와 동일하게 같은 엔트리를 가리킴. 그래서 offset 충돌 가능.</div><div class="step"><b>원치 않으면</b> fcntl로 <b>FD_CLOEXEC</b>(exec 시 닫힘). open files는 exec 자체로는 유지된다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">link 함정 ★</span><span class="qpts">±4</span></div>
+    <div class="qbody">어떤 파일에 hard link가 2개 있다(link count=2). 그중 하나를 <b>unlink</b>하면 <b>파일의 데이터(inode)가 즉시 디스크에서 삭제</b>된다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> unlink는 디렉토리 엔트리 제거 + link count를 1로 감소시킬 뿐. <b>link count가 0이 될 때만</b> inode가 삭제된다.</div>
+      <div class="expl"><div class="step"><b>왜</b> link count=2 → 1이라 다른 이름이 아직 그 inode를 가리킴 → 데이터 유지.</div><div class="step"><b>핵심</b> unlink = "삭제"가 아니라 "link 하나 제거". 마지막 link(count 0→)에서만 실제 파일 회수.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">link 구조</span><span class="qpts">±4</span></div>
+    <div class="qbody"><b>Symbolic(soft) link</b>는 대상 파일과 <b>같은 inode number를 공유</b>하며, 대상의 hard link count를 1 증가시킨다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> soft link는 <b>자기만의 별도 inode</b>를 가진 파일이고, 그 내용에 대상의 <b>경로(절대/상대)</b>를 저장한다. 대상의 link count에 영향 없음.</div>
+      <div class="expl"><div class="step"><b>같은 inode 공유 + link count 증가</b>는 <b>hard link</b>의 성질이다. 둘을 바꿔치기한 함정.</div><div class="step"><b>추가</b> hard link는 FS 경계를 못 넘지만 soft link는 경로만 저장하므로 경계를 넘을 수 있다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 5</span><span class="qtype">inode unique</span><span class="qpts">±4</span></div>
+    <div class="qbody">inode number는 <b>한 컴퓨터(전체 시스템)에서 전역적으로 unique</b>하므로, 서로 다른 파일 시스템이라도 같은 inode number를 두 파일이 가질 수 없다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> inode number는 <b>하나의 file system 안에서만</b> unique. 서로 다른 FS(예: hard disk FS와 USB FS)는 <b>같은 번호를 가질 수 있다.</b></div>
+      <div class="expl"><div class="step"><b>왜</b> 한 컴퓨터에 FS가 여럿이고 각자 자기 번호 공간을 가짐. "전 시스템 unique"는 과장 진술.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 6</span><span class="qtype">fsync</span><span class="qpts">±4</span></div>
+    <div class="qbody"><code>write()</code>가 성공적으로 return하면, 그 데이터가 <b>이미 disk media(platter)에 영구 저장</b>되었음이 보장된다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> write는 보통 <b>page cache(메모리)에만</b> 기록(dirty, ~30초 버퍼링). 영구 저장 보장은 <b>fsync가 return</b>한 시점.</div>
+      <div class="expl"><div class="step"><b>왜</b> 성능을 위해 write를 버퍼링. media까지 보장하려면 fsync(또는 fdatasync) 필요.</div><div class="step"><b>fsync는</b> 데이터 + 메타데이터를 platter까지, disk 내부 write cache도 flush.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답 1</span><span class="qtype">3단 구조</span><span class="qpts">+5</span></div>
+    <div class="qbody">파일 open 시 OS가 쓰는 세 테이블의 이름과, 각각이 (a) 프로세스별인지 전역인지, (b) file <b>offset(position)</b>은 어디에 저장되는지 답하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><b>descriptor table</b>(프로세스별) → <b>open file table</b>(전역 공유, <b>여기에 offset·refcnt</b>) → <b>v-node table</b>(전역 공유, inode 메모리 캐시). offset = open file table 엔트리.</div>
+      <div class="expl"><div class="step"><b>보너스</b> open()이 리턴하는 fd 숫자 = descriptor table의 인덱스(행 번호)일 뿐.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답 2</span><span class="qtype">link/삭제</span><span class="qpts">+5</span></div>
+    <div class="qbody">(a) 파일을 "삭제"할 때 쓰는 시스템 콜 이름은? (b) 그것이 실제로 하는 일을 link count 관점에서 설명하고, (c) inode가 진짜 삭제되는 조건을 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) <b>unlink</b> (b) 디렉토리 엔트리를 제거하고 inode의 <b>link count를 1 감소</b>시킨다(이름 하나 제거). (c) <b>link count == 0이 될 때만</b> inode(파일 실체+데이터)를 파일 시스템에서 삭제.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답 3</span><span class="qtype">hard vs soft</span><span class="qpts">+6</span></div>
+    <div class="qbody">hard link와 symbolic(soft) link를 (a) 별도 inode 유무, (b) 저장 내용, (c) 파일 시스템 경계를 넘을 수 있는지 — 세 가지로 비교하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><b>Hard</b>: 별도 inode 없음(같은 inode# 공유) / 내용 없음(이름이 같은 inode를 가리킴, link count 증가) / FS 경계 <b>못 넘음</b>. <b>Soft</b>: 별도 inode 있음(자기 파일) / 내용 = 대상의 경로(절대/상대) / FS 경계 <b>넘을 수 있음</b>.</div>
+      <div class="expl"><div class="step"><b>추가</b> hard link는 어느 이름이 원본인지 구분 불가(둘 다 동등). soft link 대상이 사라지면 dangling.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 1</span><span class="qtype">pathname</span><span class="qpts">+6</span></div>
+    <div class="qbody"><code>open("/a/b/c")</code>가 내부적으로 inode를 찾기까지의 과정을 단계별로 쓰고, (a) 각 단계에서 추가로 일어나는 검사, (b) 성능을 위한 캐싱 기법 이름을 답하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>root "/" open → entry "a" 검색해 a의 inode → dir "a" open, "b" 검색 → dir "b" open, "c" 검색 → 파일 "c" open. (a) 각 단계마다 <b>permission check</b>(권한 없으면 거기서 중단). (b) <b>directory entry caching(dentry cache)</b> — popular prefix(/u, /u/a …)를 캐싱해 walk 단계 생략.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 2</span><span class="qtype">fsync vs fdatasync</span><span class="qpts">+5</span></div>
+    <div class="qbody">write를 page cache에 버퍼링하는 이유와, <b>fsync</b>와 <b>fdatasync</b>의 차이를 설명하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>버퍼링 이유 = <b>성능</b>(메모리가 disk보다 빠름, ~30초 버퍼). <b>fsync</b> = dirty 데이터 + <b>메타데이터까지</b> disk media(platter)에 flush(+disk write cache flush), return 시 영구화 보장. <b>fdatasync</b> = 데이터와 그 데이터 sync에 필요한 <b>최소 메타데이터만</b>(나머지 메타데이터 생략) → 더 가볍다.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">매칭</span><span class="qtype">consistency</span><span class="qpts">+5</span></div>
+    <div class="qbody">다음 consistency semantics를 설명과 연결하라. (1) Unix (2) AFS session (3) Immutable-shared — (가) close 후 다음에 open한 세션에서만 수정이 보임 (나) 동시에 연 다른 프로세스에 수정이 즉시 보임 (다) shared로 선언되면 더 이상 수정 불가.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(1)–(나) Unix=즉시 / (2)–(가) AFS session=close 후 later open / (3)–(다) Immutable-shared=선언 후 수정 불가.</div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="15_io_hdd.html"><span class="nl">이전</span><span class="nt">← 15. I/O & HDD</span></a>
+  <a href="index.html"><span class="nl">처음</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="18_fs_impl.html"><span class="nl">다음</span><span class="nt">18. File System Implementation →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 17. File System (Interface) · 강의 보정 전사 + 슬라이드 종합</div>
+
+</div></body></html>

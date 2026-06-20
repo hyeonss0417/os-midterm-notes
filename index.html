@@ -1,261 +1,85 @@
-<!doctype html>
-<html lang="ko"><head>
+<!doctype html><html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OS 학습 노트 | CSI3101 운영체제</title>
+<title>연세대 운영체제 학습 노트 | 중간 + 기말</title>
 <style>
-:root{
-  --bg:#0e1116;--panel:#161a22;--panel-2:#1d2230;--border:#2a3040;
-  --text:#e6e8ec;--text-2:#c5cad3;--muted:#8b929d;
-  --accent:#7ab7ff;--accent-soft:rgba(122,183,255,0.10);
-  --accent-2:#ffb86b;--accent-2-soft:rgba(255,184,107,0.10);
-  --green:#a5e3a3;--green-soft:rgba(165,227,163,0.08);
-  --red:#ff8585;--red-soft:rgba(255,133,133,0.08);
-  --code:#1a1f29;--code-text:#ffe9b6;
-}
 *{box-sizing:border-box;margin:0;padding:0}
-body{
-  font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Helvetica Neue',sans-serif;
-  background:var(--bg);color:var(--text);line-height:1.75;font-size:15.5px;
-  letter-spacing:-0.01em;
-}
-.wrap{max-width:1024px;margin:0 auto;padding:24px 28px 96px}
+body{font-family:-apple-system,BlinkMacSystemFont,'Pretendard','Apple SD Gothic Neo','Noto Sans KR',sans-serif;
+  background:linear-gradient(135deg,#f7f9fc,#eef4fb);color:#1f2733;line-height:1.7;-webkit-font-smoothing:antialiased;padding-bottom:60px}
+.wrap{max-width:1000px;margin:0 auto;padding:0 22px}
+a{text-decoration:none;color:inherit}
+.hero{position:relative;overflow:hidden;color:#fff;border-radius:0 0 26px 26px;padding:54px 22px 46px;
+  background:linear-gradient(135deg,#3a5bd9,#7048e8 55%,#d6336c);box-shadow:0 14px 40px rgba(31,60,120,.22);margin-bottom:10px}
+.hero::before{content:"";position:absolute;top:-40%;right:-8%;width:420px;height:420px;background:radial-gradient(circle,rgba(255,255,255,.16),transparent 70%);border-radius:50%}
+.hero .wrap{position:relative;z-index:1;text-align:center}
+.hero .kicker{display:inline-block;background:rgba(255,255,255,.22);backdrop-filter:blur(8px);padding:6px 15px;border-radius:20px;font-size:12.5px;font-weight:700;letter-spacing:1.2px;margin-bottom:16px}
+.hero h1{font-size:36px;font-weight:800;letter-spacing:-.6px;margin-bottom:10px}
+.hero .sub{font-size:15.5px;opacity:.95;max-width:680px;margin:0 auto}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:28px 0}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+.big{position:relative;overflow:hidden;border-radius:22px;padding:30px 28px;color:#fff;min-height:230px;display:flex;flex-direction:column;
+  box-shadow:0 10px 34px rgba(31,60,120,.16);transition:.22s}
+.big:hover{transform:translateY(-6px);box-shadow:0 22px 54px rgba(31,60,120,.26)}
+.big::before{content:"";position:absolute;top:-30%;right:-12%;width:230px;height:230px;background:radial-gradient(circle,rgba(255,255,255,.18),transparent 70%);border-radius:50%}
+.big.mid{background:linear-gradient(135deg,#1971c2,#0c8599)}
+.big.fin{background:linear-gradient(135deg,#e8590c,#c2255c)}
+.big .tag{position:relative;z-index:1;align-self:flex-start;background:rgba(255,255,255,.22);padding:5px 13px;border-radius:13px;font-size:12.5px;font-weight:700;letter-spacing:1px;margin-bottom:14px}
+.big h2{position:relative;z-index:1;font-size:27px;font-weight:800;margin-bottom:8px}
+.big p{position:relative;z-index:1;font-size:14px;opacity:.95;margin-bottom:16px}
+.big .chips{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:7px;margin-top:auto}
+.big .chips span{background:rgba(255,255,255,.2);padding:4px 11px;border-radius:9px;font-size:12px;font-weight:500}
+.big .go{position:relative;z-index:1;margin-top:14px;font-weight:700;font-size:14px}
+.gh{font-size:13px;font-weight:800;color:#7b8696;letter-spacing:1px;margin:26px 0 10px;text-transform:uppercase}
+.quick{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media(max-width:760px){.quick{grid-template-columns:1fr}}
+.q{display:flex;align-items:center;gap:11px;background:#fff;border:1px solid #e3e8f1;border-radius:13px;padding:15px 17px;box-shadow:0 2px 12px rgba(31,60,120,.06);transition:.2s}
+.q:hover{border-color:#3a5bd9;transform:translateX(2px)}
+.q .ic{font-size:22px}
+.q .t{font-weight:700;font-size:14.5px}
+.q .d{font-size:12px;color:#7b8696}
+.note{background:#fff;border:1px solid #e3e8f1;border-radius:14px;padding:18px 22px;margin:24px 0;box-shadow:0 2px 12px rgba(31,60,120,.06);color:#46505f;font-size:13.7px}
+.note b{color:#28409b}
+.footer{text-align:center;color:#7b8696;font-size:12.5px;padding:28px 0}
+</style></head><body>
 
-/* Header */
-header{background:linear-gradient(140deg,#1f2433,#0f131c);padding:48px 28px 36px;border-bottom:1px solid var(--border)}
-header .wrap{padding:0;max-width:1024px}
-header h1{font-size:32px;letter-spacing:-0.5px;margin-bottom:8px;display:flex;align-items:baseline;gap:12px;font-weight:700}
-header h1 .num{color:var(--muted);font-size:18px;font-weight:500}
-header .subtitle{color:var(--muted);font-size:14px;margin-bottom:6px;font-style:italic}
-.chip{display:inline-block;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12px;color:var(--text-2);margin-right:6px}
+<header class="hero"><div class="wrap">
+  <span class="kicker">YONSEI · 운영체제 (CSI3101 / CAS3101) · 26-1</span>
+  <h1>📚 운영체제 학습 노트</h1>
+  <div class="sub">강의 녹음 + 슬라이드 + xv6 과제 + 기출 출제스타일을 종합한 중간·기말 통합 정리본</div>
+</div></header>
 
-/* TOC */
-.toc{position:sticky;top:0;background:rgba(14,17,22,0.96);backdrop-filter:blur(8px);
-  border-bottom:1px solid var(--border);padding:10px 28px;z-index:50;
-  font-size:13px;overflow-x:auto;white-space:nowrap}
-.toc .wrap{padding:0;max-width:1024px;display:flex;gap:4px;align-items:center}
-.toc a{color:var(--muted);text-decoration:none;padding:5px 10px;border-radius:6px;display:inline-block;transition:all .15s}
-.toc a:hover{background:var(--panel);color:var(--text)}
-.toc a.home{margin-right:auto;color:var(--accent)}
+<div class="wrap">
 
-/* Sections */
-section{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:28px 32px;margin:20px 0}
-section h2{
-  font-size:22px;margin-bottom:18px;color:var(--accent);
-  display:flex;align-items:center;gap:12px;font-weight:700;
-  padding-bottom:14px;border-bottom:1px solid var(--border);
-}
-section h2 .icon{font-size:22px;display:inline-flex;align-items:center;justify-content:center;
-  width:32px;height:32px;background:var(--accent-soft);border-radius:8px}
-section h3{font-size:18px;margin:24px 0 12px;color:var(--accent-2);font-weight:600;
-  padding-left:12px;border-left:3px solid var(--accent-2)}
-section h4{font-size:16px;margin:18px 0 8px;color:var(--text);font-weight:600}
+  <div class="two">
+    <a class="big mid" href="midterm/index.html">
+      <span class="tag">🗓 MIDTERM</span>
+      <h2>중간고사 정리본</h2>
+      <p>Chapter 1~9 — 컴퓨터 구조·OS 개요부터 프로세스·스케줄링·메모리(세그멘테이션/페이징)까지</p>
+      <div class="chips"><span>Ch 1~9</span><span>38문항 기출 풀이</span><span>핵심요약</span><span>xv6</span></div>
+      <span class="go">바로가기 →</span>
+    </a>
+    <a class="big fin" href="final/index.html">
+      <span class="tag">🔥 FINAL</span>
+      <h2>기말고사 정리본</h2>
+      <p>Chapter 10~20 + xv6 PA3·PA4 — 스와핑·동시성·디스크·파일시스템. SVG 도식 90+·문제 188+</p>
+      <div class="chips"><span>Ch 10~20</span><span>PA3·PA4</span><span>치트시트</span><span>종합문제집</span></div>
+      <span class="go">바로가기 →</span>
+    </a>
+  </div>
 
-p{margin:10px 0;color:var(--text-2)}
-section p{font-size:15px;line-height:1.8}
-section strong{color:var(--text);font-weight:600}
-section em{color:var(--accent-2);font-style:normal;background:var(--accent-2-soft);padding:1px 6px;border-radius:4px;font-weight:500}
+  <div class="gh">⚡ 바로가기</div>
+  <div class="quick">
+    <a class="q" href="final/00_cheatsheet.html"><span class="ic">⚡</span><span><span class="t">기말 치트시트</span><br><span class="d">공식·비교표·외울 숫자</span></span></a>
+    <a class="q" href="final/0_exam_cram.html"><span class="ic">★</span><span><span class="t">기말 핵심요약·출제예고</span><br><span class="d">함정 TOP·답안 작성법</span></span></a>
+    <a class="q" href="final/99_problems.html"><span class="ic">📝</span><span><span class="t">기말 종합 문제집</span><br><span class="d">모의 50문항 + 해설</span></span></a>
+    <a class="q" href="midterm/solutions.html"><span class="ic">📑</span><span><span class="t">중간 기출 풀이</span><br><span class="d">38문항 상세 해설</span></span></a>
+    <a class="q" href="midterm/summary.html"><span class="ic">📌</span><span><span class="t">중간 핵심요약</span><br><span class="d">Ch 1~9 압축</span></span></a>
+    <a class="q" href="final/pa3_vm.html"><span class="ic">🧩</span><span><span class="t">xv6 PA3·PA4</span><br><span class="d">VM·Threads 코드</span></span></a>
+  </div>
 
-ul,ol{margin:10px 0 10px 22px;color:var(--text-2)}
-li{margin:6px 0;line-height:1.75}
+  <div class="note">
+    <b>시험 범위 메모</b> — 중간: Ch 1~9. 기말: 중간 이후 강의(Ch 10~20) + xv6 PA3(Virtual Memory)·PA4(Threads) + PA3 배경 VM. 모든 페이지는 강의 보정 전사본을 1순위로, 슬라이드·기출 스타일을 반영해 제작했고, 인쇄/PDF 저장도 됩니다.
+  </div>
 
-/* Code */
-code,kbd{font-family:'JetBrains Mono','SF Mono','Menlo',monospace;
-  background:var(--code);padding:2px 7px;border-radius:5px;font-size:13.5px;color:var(--code-text)}
-pre{background:var(--code);padding:14px 16px;border-radius:8px;overflow-x:auto;margin:10px 0;font-size:13px}
-pre code{background:none;padding:0;color:var(--code-text)}
+  <div class="footer">연세대 26-1 운영체제 통합 학습 노트 · 중간(Ch1~9) + 기말(Ch10~20·PA3·PA4)</div>
 
-/* Summary box (top of each chapter) */
-.summary-box{background:linear-gradient(135deg,rgba(122,183,255,0.08),rgba(165,227,163,0.05));
-  border:1px solid rgba(122,183,255,0.3);border-radius:12px;padding:20px 24px;margin:20px 0}
-.summary-box h2{color:var(--green);border:none;padding:0;margin-bottom:12px}
-.summary-box ul{margin-left:20px}
-.summary-box li{margin:8px 0;color:var(--text)}
-.summary-box li strong{color:var(--green)}
-
-/* Lecture quote box - what the professor said */
-.lecture{background:rgba(122,183,255,0.05);border-left:3px solid var(--accent);
-  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;color:var(--text-2);font-size:14.5px}
-.lecture .speaker{display:block;font-size:11px;color:var(--accent);font-weight:600;margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
-.lecture .speaker::before{content:"🎙 "}
-
-/* PDF supplement box */
-.pdf-supp{background:var(--code);border-left:3px solid var(--accent-2);
-  padding:14px 18px;margin:14px 0;border-radius:0 8px 8px 0;font-size:14px}
-.pdf-supp .label{display:block;font-size:11px;color:var(--accent-2);font-weight:600;margin-bottom:6px;text-transform:uppercase;letter-spacing:1px}
-.pdf-supp .label::before{content:"📘 "}
-
-/* Callout / aside (왜? 이런 걸 알아야 해 etc) */
-.callout{background:var(--panel-2);border:1px dashed var(--border);border-radius:8px;padding:12px 16px;margin:14px 0;font-size:14.5px;color:var(--text-2)}
-.callout .label{font-size:12px;color:var(--accent);font-weight:600;letter-spacing:0.5px;display:block;margin-bottom:6px}
-
-/* Q&A from class */
-.qa{background:var(--green-soft);border-left:3px solid var(--green);border-radius:0 8px 8px 0;
-  padding:12px 16px;margin:12px 0;font-size:14.5px}
-.qa .label{font-size:11px;color:var(--green);font-weight:600;letter-spacing:1px;display:block;margin-bottom:6px}
-.qa .label::before{content:"❓ "}
-.qa .q{color:var(--text);margin-bottom:6px;font-weight:500}
-.qa .a{color:var(--text-2)}
-
-/* Self-check */
-.self-check{background:rgba(165,227,163,0.06);border:1px solid rgba(165,227,163,0.25);
-  border-radius:10px;padding:14px 18px;margin:10px 0}
-.self-check details summary{cursor:pointer;font-weight:600;color:var(--green);user-select:none;font-size:15px;list-style-position:outside;margin-left:18px}
-.self-check details summary:hover{color:#bff5be}
-.self-check details[open] summary{margin-bottom:10px}
-.self-check details > div{padding:8px 12px;color:var(--text-2);background:rgba(0,0,0,0.2);border-radius:6px;margin-top:6px;border-left:2px solid var(--green)}
-
-/* Exam point */
-.exam-point{background:var(--accent-2-soft);border-left:3px solid var(--accent-2);
-  padding:12px 16px;margin:12px 0;border-radius:0 8px 8px 0;font-size:14.5px}
-.exam-point .label{display:block;font-size:11px;color:var(--accent-2);font-weight:700;letter-spacing:1px;margin-bottom:6px}
-.exam-point .label::before{content:"🎯 "}
-
-/* Tables */
-table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;background:var(--panel-2);border-radius:8px;overflow:hidden}
-th,td{padding:10px 14px;border-bottom:1px solid var(--border);text-align:left}
-th{background:var(--code);color:var(--accent);font-weight:600;font-size:13px;letter-spacing:0.5px;text-transform:uppercase}
-tr:last-child td{border-bottom:none}
-td:first-child{color:var(--accent-2);font-weight:500}
-
-/* ASCII Diagram */
-.diagram{font-family:'JetBrains Mono','Menlo',monospace;background:#0a0d14;border:1px solid var(--border);
-  border-radius:8px;padding:18px;font-size:13px;color:var(--text-2);white-space:pre;
-  overflow-x:auto;line-height:1.55;margin:14px 0}
-
-/* Interactive box */
-.interactive-box{background:#080b11;border:1px solid var(--accent);border-radius:10px;padding:20px;margin:14px 0}
-.interactive-box h3{color:var(--accent);border:none;padding:0;margin:0 0 12px;font-size:16px}
-.controls{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap;align-items:center}
-.controls button{background:var(--panel);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;font-family:inherit;transition:all .15s}
-.controls button:hover{border-color:var(--accent);color:var(--accent)}
-.controls button.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:600}
-.metric{display:inline-block;margin-right:14px;margin-bottom:6px;padding:6px 12px;background:var(--code);border-radius:5px;font-size:13px}
-.metric span{color:var(--accent-2);font-weight:600;font-family:'JetBrains Mono',monospace}
-
-/* Scheduler Gantt chart */
-.gantt{display:flex;flex-direction:column;gap:6px;font-family:'JetBrains Mono',monospace;margin-top:8px}
-.gantt-row{display:flex;align-items:center;gap:6px}
-.gantt-row .label{width:90px;color:var(--muted);font-size:12px;flex-shrink:0}
-.gantt-row .cells{display:flex;flex:1;gap:1px}
-.gantt-cell{flex:1;height:24px;background:var(--code);text-align:center;color:#000;font-size:11px;line-height:24px;border-radius:2px;font-weight:bold}
-
-/* Process state diagram */
-.state-flow{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.state-node{padding:12px 18px;background:var(--code);border:1px solid var(--border);border-radius:8px;
-  font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--muted);transition:all .2s}
-.state-node.active{background:var(--accent);color:#000;border-color:var(--accent);font-weight:bold;box-shadow:0 0 14px var(--accent-soft)}
-
-/* TLB */
-.tlb-list{margin-top:8px;display:flex;flex-direction:column;gap:4px}
-.tlb-entry{background:var(--code);padding:8px 12px;border-radius:5px;font-family:'JetBrains Mono',monospace;font-size:13px;border-left:3px solid var(--green);color:var(--text-2)}
-
-/* Page table calc inputs */
-input[type=number]{width:70px;padding:6px 8px;background:var(--code);border:1px solid var(--border);color:var(--text);border-radius:5px;font-family:inherit;font-size:14px}
-label{font-size:14px;color:var(--text-2)}
-
-/* Navigation */
-nav.prev-next{display:flex;justify-content:space-between;margin-top:32px;gap:12px}
-nav.prev-next a{flex:1;padding:16px 20px;background:var(--panel);border:1px solid var(--border);border-radius:10px;text-decoration:none;color:var(--text);transition:all .2s}
-nav.prev-next a:hover{border-color:var(--accent);transform:translateY(-1px);box-shadow:0 4px 14px rgba(0,0,0,0.3)}
-nav.prev-next .nav-label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px}
-nav.prev-next .right{text-align:right}
-
-/* Index page styles */
-.intro{background:linear-gradient(135deg,#1f2433,#0f131c);padding:56px 32px;border-radius:14px;margin-bottom:28px;text-align:center;border:1px solid var(--border)}
-.intro h1{font-size:38px;margin-bottom:14px;letter-spacing:-1px;font-weight:700}
-.intro p{color:var(--muted);font-size:16px;max-width:720px;margin:0 auto;line-height:1.7}
-.intro p+p{margin-top:8px}
-.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
-.chap-card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:22px;text-decoration:none;color:var(--text);transition:all .2s;display:block}
-.chap-card:hover{border-color:var(--accent);transform:translateY(-2px);box-shadow:0 6px 22px rgba(122,183,255,0.12)}
-.chap-icon{font-size:30px;margin-bottom:12px}
-.chap-num{color:var(--muted);font-size:11px;letter-spacing:2px;text-transform:uppercase;margin-bottom:4px;font-weight:600}
-.chap-title-ko{font-size:18px;font-weight:600;margin-bottom:4px;color:var(--accent)}
-.chap-title-en{font-size:13px;color:var(--muted);margin-bottom:10px;font-style:italic}
-.chap-summary{font-size:13.5px;color:var(--text-2);line-height:1.55}
-.exam-link{background:linear-gradient(135deg,#ffb86b,#ff8585);color:#0a0d14;padding:24px 32px;border-radius:14px;margin-top:36px;text-align:center;text-decoration:none;display:block;font-size:18px;font-weight:700;letter-spacing:-0.3px;transition:all .2s}
-.exam-link:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(255,184,107,0.3)}
-
-/* Reading flow */
-.flow{padding-left:0}
-.flow li{list-style:none;position:relative;padding-left:28px;margin:14px 0}
-.flow li::before{content:"▸";position:absolute;left:0;color:var(--accent);font-size:18px;line-height:1.5}
-</style>
-</head><body><div class="wrap">
-<div class="intro">
-  <h1>📚 OS 학습 노트</h1>
-  <p>CSI3101 Operating Systems · 정진규 교수님 · 연세대학교</p>
-  <p style="margin-top:14px;font-size:14px">
-    각 챕터는 <strong>강의 녹음 전사를 중심</strong>으로 구성하고, 강의안 PDF는 보완 자료로 사용했습니다.<br>
-    교수님이 실제로 설명하신 흐름 · 예시 · Q&amp;A를 그대로 담았으며,<br>
-    각 챕터 맨 위에 <strong>핵심 요약</strong>이 있고, 본문이 길어도 강의 흐름을 따라가며 이해할 수 있습니다.
-  </p>
-</div>
-<div class="chap-grid">
-        <a href="chapter_1.html" class="chap-card">
-          <div class="chap-icon">🖥️</div>
-          <div class="chap-num">CHAPTER 1</div>
-          <div class="chap-title-ko">운영체제 개요</div>
-          <div class="chap-title-en">Introduction to Operating Systems</div>
-          <div class="chap-summary">OS의 정의(3관점), 3PCE(Virtualization/Concurrency/Persistence), Multics vs Unix 역사</div>
-        </a>
-        <a href="chapter_2.html" class="chap-card">
-          <div class="chap-icon">🛡️</div>
-          <div class="chap-num">CHAPTER 2</div>
-          <div class="chap-title-ko">커널 보호</div>
-          <div class="chap-title-en">Kernel Protection</div>
-          <div class="chap-summary">Dual mode operation, 3가지 보호축(privileged/memory/timer), MMU와 system call 동기</div>
-        </a>
-        <a href="chapter_3.html" class="chap-card">
-          <div class="chap-icon">⚡</div>
-          <div class="chap-num">CHAPTER 3</div>
-          <div class="chap-title-ko">인터럽트·시스템콜·업콜</div>
-          <div class="chap-title-en">Interrupt, System Call, Upcall</div>
-          <div class="chap-summary">User↔Kernel 전환 메커니즘 — Interrupt/Exception/System Call/Upcall 흐름과 xv6 구현</div>
-        </a>
-        <a href="chapter_4.html" class="chap-card">
-          <div class="chap-icon">⚙️</div>
-          <div class="chap-num">CHAPTER 4</div>
-          <div class="chap-title-ko">프로세스 (CPU 가상화)</div>
-          <div class="chap-title-en">Process — Virtualizing the CPU</div>
-          <div class="chap-summary">Process 정의, PCB, 5가지 state, Context switch (trapframe/context), fork/exec/wait API</div>
-        </a>
-        <a href="chapter_5.html" class="chap-card">
-          <div class="chap-icon">📊</div>
-          <div class="chap-num">CHAPTER 5</div>
-          <div class="chap-title-ko">CPU 스케줄링</div>
-          <div class="chap-title-en">CPU Scheduling</div>
-          <div class="chap-summary">FCFS/SJF/STCF/RR/Priority/MLFQ/Lottery/Stride 알고리즘과 metric</div>
-        </a>
-        <a href="chapter_6.html" class="chap-card">
-          <div class="chap-icon">🧠</div>
-          <div class="chap-num">CHAPTER 6</div>
-          <div class="chap-title-ko">가상메모리 API</div>
-          <div class="chap-title-en">Virtual Memory APIs</div>
-          <div class="chap-summary">Virtual Memory 3대 목표, 주소공간 layout, malloc/brk/mmap, Sharing 4종 매핑</div>
-        </a>
-        <a href="chapter_7.html" class="chap-card">
-          <div class="chap-icon">🗺️</div>
-          <div class="chap-num">CHAPTER 7</div>
-          <div class="chap-title-ko">주소 변환 (정적/동적·Base+Bound·Segmentation)</div>
-          <div class="chap-title-en">Address Translation</div>
-          <div class="chap-summary">Static→Dynamic relocation, Base/Base+Bound/Segmentation, Internal vs External fragmentation</div>
-        </a>
-        <a href="chapter_8.html" class="chap-card">
-          <div class="chap-icon">📑</div>
-          <div class="chap-num">CHAPTER 8</div>
-          <div class="chap-title-ko">페이징</div>
-          <div class="chap-title-en">Paging</div>
-          <div class="chap-summary">Paging 기본, PTE bits, Demand paging, Page fault, CoW, Memory-mapped file</div>
-        </a>
-        <a href="chapter_9.html" class="chap-card">
-          <div class="chap-icon">🚀</div>
-          <div class="chap-num">CHAPTER 9</div>
-          <div class="chap-title-ko">고급 페이지 테이블 · TLB</div>
-          <div class="chap-title-en">Advanced Page Tables & TLB</div>
-          <div class="chap-summary">Multi-level page table, TLB, ASID, TLB shootdown, VIPT cache</div>
-        </a></div>
-<a href="summary.html" class="exam-link" style="background:linear-gradient(135deg,#a5e3a3,#7ab7ff);margin-top:18px">📋 핵심 정리 요약본 (Cheat Sheet) — 시험 직전 1회독용 →</a>
-<a href="solutions.html" class="exam-link" style="background:linear-gradient(135deg,#7ab7ff,#ffb86b)">📝 기출 38문항 매우 상세한 풀이 →</a>
-<a href="midterm.html" class="exam-link">🎯 기출 + 예상 문제집 (Q&amp;A 형식) →</a>
 </div></body></html>

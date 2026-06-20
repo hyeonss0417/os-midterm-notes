@@ -1,0 +1,553 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>20. Crash Consistency (fsck & Journaling) | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-cons"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 20</span>
+  <h1>Crash Consistency (fsck & Journaling)</h1>
+  <div class="sub">컴퓨터가 갑자기 꺼져도 file system을 일관되게 — crash가 깨는 것, fsck가 고치는 것, journaling이 막는 것</div>
+  <div class="chips"><span>crash consistency</span><span>single sector atomicity</span><span>inconsistent scenarios</span><span>fsck</span><span>journaling = WAL</span><span>TxB·commit·checkpoint</span><span>redo·circular log</span><span>data vs ordered</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#concept">crash 문제</a>
+  <a href="#append">append 예제</a>
+  <a href="#scenarios">7가지 시나리오</a>
+  <a href="#fsck">fsck</a>
+  <a href="#journal">Journaling(WAL)</a>
+  <a href="#recovery">Recovery</a>
+  <a href="#opt">최적화·data vs ordered</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li><b>Crash consistency 문제</b> = file system은 system call 1개( <code>creat/write/unlink/rename</code> )를 처리하려고 <b>여러 disk block</b>을 써야 하는데, 디스크는 <b>single sector write의 atomicity만</b> 보장한다. write 도중 power loss/crash가 나면 일부만 쓰여 <b>on-disk 구조가 inconsistent</b>해질 수 있다.</li>
+    <li><b>핵심 정의:</b> crash consistency는 <b>"file system의 구조가 서로 일관된 말을 하느냐"</b>가 기준이다. <b>사용자 데이터가 사라졌느냐는 기준이 아니다.</b> (inode ↔ bitmap이 서로 모순되면 inconsistent.)</li>
+    <li><b>해결책 ① fsck</b>: mount 전 디스크 <b>전체를 스캔</b>해서 모순을 찾아 가장 가까운 consistent 상태로 fix. 단점 = <b>느림</b>(600GB ≈ 70분), 그리고 <b>"correct"가 아니라 consistent만</b> 만든다(정답을 모름).</li>
+    <li><b>해결책 ② journaling = Write-Ahead Logging(WAL)</b>: 원본을 건드리기 전에 변경 내용을 <b>journal area에 먼저 기록 → commit → checkpoint(원본 반영) → free</b>. crash가 나도 항상 consistent. DB transaction 기법에서 유래. (Ext3/4·NTFS·XFS 등 현대 FS 표준.)</li>
+    <li><b>Recovery</b>: commit 전 crash → <b>journal discard</b>(roll back). commit 후 crash → <b>redo(roll-forward)</b>로 journal 내용을 원본에 overwrite. checkpoint 후 → 그냥 journal free.</li>
+    <li><b>모드 비교</b>: data journaling(데이터까지 = 안전·2배 느림) vs <b>ordered/metadata journaling</b>(metadata만 journal + <b>데이터를 먼저 디스크에 강제</b> → "not point to garbage", Linux 기본) vs writeback(순서 강제 X).</li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① <b>7가지 crash 시나리오</b> 중 어느 것이 consistent/inconsistent인지 판단·서술(빈출!) ② "consistency 기준 = 구조 vs 사용자 데이터" O/X 함정 ③ fsck 단점(느림 + correct가 아님) ④ journaling 3단계 순서·TxE/checkpoint 역할 ⑤ recovery: commit 전=discard / 후=redo O/X ⑥ data vs ordered journaling trade-off 서술.</p>
+</div>
+
+<!-- ============ 1. 개념 ============ -->
+<section id="concept">
+  <h2><span class="ic">①</span> Crash Consistency 문제란</h2>
+  <div class="sec-lead">"컴퓨터가 갑자기 꺼져도 저장한 데이터가 살아있었으면 좋겠다" — storage 분야의 오래된 핫이슈. 그런데 정확히 무엇이 깨지는가?</div>
+
+  <div class="box prof"><span class="bl"></span>"여러분 중에 USB를 잘못 뺐다가 파일이 사라지거나 file system이 깨져서 디렉토리 구조가 뒤죽박죽 된 적 있어요? 컴퓨터가 갑자기 꺼져도 데이터가 살아있게 하는 게 이 동네(storage)의 굉장히 큰 화두예요." — 단원의 동기.</div>
+
+  <div class="box def"><span class="bl"></span><b>Crash consistency 문제</b> = file system이 한 system call(<code>creat()</code>, <code>write()</code>, <code>unlink()</code>, <code>rename()</code> …)을 완성하려면 <b>여러 개의 disk write</b>가 필요한데, 그 write들 사이에서 <b>power loss · system crash(kernel panic) · transient HW malfunction</b>이 발생하면 on-disk 구조가 <b>inconsistent</b>하게 남을 수 있다. 목표 = <b>file system을 한 consistent state에서 다음 consistent state로 atomically 이동</b>시키는 것.</div>
+
+  <div class="box key"><span class="bl"></span><b>왜 일부만 쓰일 수 있나 = single sector atomicity의 한계.</b> 디스크/SSD(flash)는 <b>single sector write</b>는 atomic하게 보장한다(되거나 안 되거나, "되다 만" 중간 상태 없음). 그러나 file system 코드는 <b>여러 disk block을 수정</b>하므로, 그 여러 write를 한꺼번에 atomic하게 할 수 없다 → 일부만 쓰이고 crash나면 깨진다.</div>
+
+  <div class="box prof"><span class="bl"></span><b>(교수 강조) 가장 중요한 포인트 — consistency의 기준:</b> "File system crash consistency는 <b>file system의 '구조'가 일관되냐</b>가 중요한 포인트예요. <b>내가 write한 데이터가 사라졌냐가 중요한 게 아니야.</b> 갑작스레 crash가 나도 나중에 봤을 때 file system의 전반적 구조가 일관되면 consistent하다고 표현해요." <em>→ 이 문장이 단원 전체를 관통한다. 시험 함정 1순위.</em></div>
+
+  <div class="box ex"><span class="bl"></span><b>거짓말 탐지기 비유(교수):</b> 사람 두 명을 따로 방에 넣고 각자 말을 시켰을 때 서로 다른 말을 하면 이상하잖아. 똑같이 <b>inode와 data bitmap이 서로 다른 말</b>을 하면 inconsistent. 같은 말을 하면 consistent.</div>
+</section>
+
+<!-- ============ 2. append 예제 ============ -->
+<section id="append">
+  <h2><span class="ic">②</span> 예제: 데이터 블록 Append — 무엇을 3개 써야 하나</h2>
+  <div class="sec-lead">VSFS layout에서 파일에 데이터 블록 1개를 붙이면 <b>세 개의 블록</b>이 함께 update돼야 한다.</div>
+
+  <div class="box def"><span class="bl"></span><b>초기 상태:</b> inode <b>I</b> 하나가 데이터 블록 <b>Da</b> 하나를 가리킴(inode bitmap에 해당 inode set, data bitmap에 Da set). 여기에 <b>데이터 블록 Db</b>(슬라이드 기준 data block <b>5번</b>)를 append한다.</div>
+
+  <div class="box key"><span class="bl"></span><b>append 시 반드시 바뀌어야 하는 3개 블록:</b>
+    <ul>
+      <li><b>① 갱신된 inode I'</b> — 두 번째 데이터 블록 포인터(→ Db) 추가</li>
+      <li><b>② 갱신된 data bitmap</b> — Db(블록 5번)를 "사용 중"으로 set</li>
+      <li><b>③ 데이터 블록 Db</b> — 실제 내용 write</li>
+    </ul>
+    디스크 I/O는 block 단위라서, inode 블록·data bitmap 블록·데이터 블록 = <b>3개의 disk write</b>가 발생한다. 이 3개를 atomic하게 동시에 못 쓰는 게 문제의 근원.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- before -->
+    <text x="20" y="22" font-size="13" font-weight="700" fill="#1f2733">Before (initial):</text>
+    <g>
+      <rect x="20" y="34" width="60" height="40" fill="#f1ecfe" stroke="#7048e8"/><text x="50" y="50" text-anchor="middle" font-size="10">inode</text><text x="50" y="62" text-anchor="middle" font-size="10">bitmap</text><text x="50" y="71" text-anchor="middle" font-size="9" fill="#5f3dc4">..1..</text>
+      <rect x="84" y="34" width="60" height="40" fill="#f1ecfe" stroke="#7048e8"/><text x="114" y="50" text-anchor="middle" font-size="10">data</text><text x="114" y="62" text-anchor="middle" font-size="10">bitmap</text><text x="114" y="71" text-anchor="middle" font-size="9" fill="#5f3dc4">..1...</text>
+      <rect x="150" y="34" width="110" height="40" fill="#eaf0ff" stroke="#3a5bd9"/><text x="205" y="52" text-anchor="middle" font-size="11" font-weight="700">Inode I</text><text x="205" y="67" text-anchor="middle" font-size="9.5">ptr→Da</text>
+      <rect x="266" y="34" width="60" height="40" fill="#e8f8ec" stroke="#2f9e44"/><text x="296" y="58" text-anchor="middle" font-size="11" font-weight="700">Da</text>
+    </g>
+    <!-- arrow down -->
+    <line x1="170" y1="86" x2="170" y2="120" stroke="#46505f" stroke-width="2" marker-end="url(#dn)"/>
+    <defs><marker id="dn" markerWidth="9" markerHeight="9" refX="4" refY="7" orient="auto"><path d="M0,0 L7,0 L3.5,7 z" fill="#46505f"/></marker></defs>
+    <text x="185" y="108" font-size="11" fill="#46505f">append Db (= data block 5)</text>
+    <!-- after -->
+    <text x="20" y="142" font-size="13" font-weight="700" fill="#1f2733">After (append Db):</text>
+    <g>
+      <rect x="20" y="154" width="60" height="40" fill="#f1ecfe" stroke="#7048e8"/><text x="50" y="170" text-anchor="middle" font-size="10">inode</text><text x="50" y="182" text-anchor="middle" font-size="10">bitmap</text><text x="50" y="191" text-anchor="middle" font-size="9" fill="#5f3dc4">..1..</text>
+      <rect x="84" y="154" width="60" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="2.5"/><text x="114" y="170" text-anchor="middle" font-size="10">data</text><text x="114" y="182" text-anchor="middle" font-size="10">bitmap</text><text x="114" y="191" text-anchor="middle" font-size="9" fill="#b5510a" font-weight="700">..11..</text><text x="114" y="148" text-anchor="middle" font-size="9" fill="#e8590c" font-weight="700">②set 5</text>
+      <rect x="150" y="154" width="110" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="2.5"/><text x="205" y="172" text-anchor="middle" font-size="11" font-weight="700">Inode I'</text><text x="205" y="187" text-anchor="middle" font-size="9.5">ptr→Da, →Db</text><text x="205" y="148" text-anchor="middle" font-size="9" fill="#e8590c" font-weight="700">①+ptr</text>
+      <rect x="266" y="154" width="60" height="40" fill="#e8f8ec" stroke="#2f9e44"/><text x="296" y="178" text-anchor="middle" font-size="11" font-weight="700">Da</text>
+      <rect x="330" y="154" width="60" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="2.5"/><text x="360" y="178" text-anchor="middle" font-size="11" font-weight="700">Db</text><text x="360" y="148" text-anchor="middle" font-size="9" fill="#e8590c" font-weight="700">③write</text>
+    </g>
+    <rect x="430" y="150" width="270" height="60" rx="6" fill="#fdecec" stroke="#e03131"/>
+    <text x="565" y="172" text-anchor="middle" font-size="12" font-weight="700" fill="#c92a2a">3개를 atomic하게 동시에 못 쓴다</text>
+    <text x="565" y="192" text-anchor="middle" font-size="11" fill="#46505f">→ 일부만 쓰이고 crash나면 깨질 수 있음</text>
+  </svg>
+  <figcaption><b>그림 20-1.</b> append 한 번에 <b>inode I'·data bitmap·데이터 블록 Db</b> 세 블록이 함께 바뀌어야 한다. 디스크는 sector 1개만 atomic하므로 이 셋의 부분 write가 가능하다.</figcaption>
+  </figure>
+
+  <div class="box note"><span class="bl"></span><b>왜 "아무것도 안 쓰인" 상태도 가능한가:</b> file system은 <b>page cache</b>나 <b>internal disk write buffer</b>에 먼저 모았다가 나중에 디스크에 내린다. 그래서 crash 시점에 비휘발성 미디어에는 아예 안 쓰여 있을 수도, 일부만 쓰여 있을 수도 있다. <b>판단 기준은 항상 "비휘발성 미디어(disk)에 실제 쓰여 있는 것"</b>이다. (게다가 디스크가 헤드 위치에 따라 write 순서를 reorder할 수도 있다.)</div>
+</section>
+
+<!-- ============ 3. 7가지 시나리오 ============ -->
+<section id="scenarios">
+  <h2><span class="ic">③</span> Crash 시나리오 7가지 — consistent? inconsistent?</h2>
+  <div class="sec-lead">3개 블록(I'·bitmap·Db) 중 어떤 조합이 쓰인 채로 crash났는지에 따라 결과가 갈린다. <b>판단 규칙: inode와 data bitmap이 같은 말을 하면 OK, 다른 말을 하면 inconsistent.</b></div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>#</th><th>쓰인 블록</th><th>결과</th><th>이유 (inode ↔ bitmap)</th></tr>
+    <tr><td>1</td><td>전부 (I'·bitmap·Db)</td><td class="ok">OK</td><td>append 완료. 셋 다 일치.</td></tr>
+    <tr><td>2</td><td>아무것도 안 씀 (I·Da만)</td><td class="ok">OK</td><td>append 전 상태 그대로. 일치. <b>(데이터가 "없어졌어도" 구조는 일관 → OK)</b></td></tr>
+    <tr><td>3</td><td><b>Db만</b></td><td class="ok">OK</td><td>어떤 inode도 블록5를 안 가리키고, bitmap도 free라 함 → 일치. Db는 우연히 쓰였을 뿐 구조적 의미 없음.</td></tr>
+    <tr><td>4</td><td><b>inode I'만</b></td><td class="no">Inconsistent</td><td>I'는 블록5를 가리키는데 bitmap은 free라 함. → garbage read 가능 + 같은 블록이 다른 파일에도 할당될 수 있음(2중 포인팅).</td></tr>
+    <tr><td>5</td><td><b>data bitmap만</b></td><td class="no">Inconsistent</td><td>bitmap은 블록5가 in-use라는데 가리키는 inode가 없음. → <b>lost data block(space leak)</b>, 영영 못 씀.</td></tr>
+    <tr><td>6</td><td><b>inode + bitmap</b></td><td class="ok">OK</td><td>둘이 같은 말(블록5 사용). metadata 완전 일치. (단 Db 내용은 garbage일 수 있으나 <b>구조는 consistent</b>.)</td></tr>
+    <tr><td>7</td><td><b>inode + Db</b></td><td class="no">Inconsistent</td><td>I'는 블록5를 가리키는데 bitmap은 free → 블록5가 다른 inode에 재할당 가능.</td></tr>
+    <tr><td>8</td><td><b>bitmap + Db</b></td><td class="no">Inconsistent</td><td>bitmap은 in-use라는데 가리키는 inode 없음 → <b>lost data block(space leak)</b>.</td></tr>
+  </table></div>
+  <p style="font-size:12.5px;color:#46505f;margin-top:-4px">※ 슬라이드는 7가지로 번호 매김(전부/아무것도=시나리오1 묶음). 위 표는 8행으로 분해해 정리.</p>
+
+  <div class="box key"><span class="bl"></span><b>외우는 규칙 (시험 직결):</b><br>
+    · <b>inode·bitmap이 둘 다 같은 말</b>(둘 다 안 씀 / 둘 다 씀) → <b>consistent</b> (데이터 블록 Db는 무관!)<br>
+    · <b>inode만 씀(또는 inode+Db)</b> → inode가 가리키는데 bitmap은 free → <b>garbage read·2중 할당 위험 → inconsistent</b><br>
+    · <b>bitmap만 씀(또는 bitmap+Db)</b> → bitmap은 쓴다는데 가리키는 inode 없음 → <b>lost block(space leak) → inconsistent</b></div>
+
+  <figure>
+  <svg viewBox="0 0 720 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- 3 representative scenarios -->
+    <!-- Scenario: Db only OK -->
+    <text x="15" y="20" font-size="12.5" font-weight="700" fill="#2b8a3e">③ Db만 → OK</text>
+    <g transform="translate(0,28)">
+      <rect x="15" y="0" width="55" height="34" fill="#eaf0ff" stroke="#3a5bd9"/><text x="42" y="15" text-anchor="middle" font-size="9.5">inode I</text><text x="42" y="28" text-anchor="middle" font-size="9">→Da only</text>
+      <rect x="74" y="0" width="55" height="34" fill="#eaf0ff" stroke="#3a5bd9"/><text x="101" y="15" text-anchor="middle" font-size="9.5">bitmap</text><text x="101" y="28" text-anchor="middle" font-size="9">5=free</text>
+      <rect x="133" y="0" width="55" height="34" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="160" y="20" text-anchor="middle" font-size="10" font-weight="700">Db✔</text>
+      <text x="200" y="14" font-size="10" fill="#2b8a3e">둘 다 "블록5 안 씀"</text>
+      <text x="200" y="28" font-size="10" fill="#2b8a3e">→ 일치 ✓ (Db는 무관)</text>
+    </g>
+    <!-- Scenario: inode only INCONSISTENT -->
+    <text x="15" y="105" font-size="12.5" font-weight="700" fill="#c92a2a">④ inode I'만 → Inconsistent</text>
+    <g transform="translate(0,113)">
+      <rect x="15" y="0" width="55" height="34" fill="#fdecec" stroke="#e03131" stroke-width="2"/><text x="42" y="15" text-anchor="middle" font-size="9.5" font-weight="700">inode I'✔</text><text x="42" y="28" text-anchor="middle" font-size="9">→Da,→5</text>
+      <rect x="74" y="0" width="55" height="34" fill="#eaf0ff" stroke="#3a5bd9"/><text x="101" y="15" text-anchor="middle" font-size="9.5">bitmap</text><text x="101" y="28" text-anchor="middle" font-size="9">5=free</text>
+      <rect x="133" y="0" width="55" height="34" fill="#eaf0ff" stroke="#94a3b8"/><text x="160" y="20" text-anchor="middle" font-size="10">Db(옛값)</text>
+      <text x="200" y="14" font-size="10" fill="#c92a2a">inode "씀" ≠ bitmap "free"</text>
+      <text x="200" y="28" font-size="10" fill="#c92a2a">→ garbage read·2중 할당</text>
+    </g>
+    <!-- Scenario: bitmap only INCONSISTENT -->
+    <text x="15" y="190" font-size="12.5" font-weight="700" fill="#c92a2a">⑤ data bitmap만 → Inconsistent</text>
+    <g transform="translate(0,198)">
+      <rect x="15" y="0" width="55" height="34" fill="#eaf0ff" stroke="#3a5bd9"/><text x="42" y="15" text-anchor="middle" font-size="9.5">inode I</text><text x="42" y="28" text-anchor="middle" font-size="9">→Da only</text>
+      <rect x="74" y="0" width="55" height="34" fill="#fdecec" stroke="#e03131" stroke-width="2"/><text x="101" y="15" text-anchor="middle" font-size="9.5" font-weight="700">bitmap✔</text><text x="101" y="28" text-anchor="middle" font-size="9">5=used</text>
+      <rect x="133" y="0" width="55" height="34" fill="#eaf0ff" stroke="#94a3b8"/><text x="160" y="20" text-anchor="middle" font-size="10">Db(옛값)</text>
+      <text x="200" y="14" font-size="10" fill="#c92a2a">bitmap "used" ≠ 가리키는 inode 無</text>
+      <text x="200" y="28" font-size="10" fill="#c92a2a">→ lost block (space leak)</text>
+    </g>
+    <!-- Scenario: inode+bitmap OK -->
+    <text x="430" y="20" font-size="12.5" font-weight="700" fill="#2b8a3e">⑥ inode+bitmap → OK</text>
+    <g transform="translate(415,28)">
+      <rect x="15" y="0" width="55" height="34" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="42" y="15" text-anchor="middle" font-size="9.5" font-weight="700">I'✔ →5</text>
+      <rect x="74" y="0" width="55" height="34" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="101" y="15" text-anchor="middle" font-size="9.5" font-weight="700">bitmap✔</text><text x="101" y="28" text-anchor="middle" font-size="9">5=used</text>
+      <rect x="133" y="0" width="55" height="34" fill="#eaf0ff" stroke="#94a3b8"/><text x="160" y="20" text-anchor="middle" font-size="10">Db(옛값)</text>
+      <text x="20" y="52" font-size="10" fill="#2b8a3e">metadata 완전 일치 → consistent</text>
+      <text x="20" y="65" font-size="10" fill="#46505f">(Db 내용은 garbage일 수 있으나 구조 OK)</text>
+    </g>
+    <text x="430" y="120" font-size="11.5" font-weight="700" fill="#1f2733">▶ 한 줄 규칙</text>
+    <rect x="430" y="128" width="280" height="150" rx="7" fill="#f7f9fc" stroke="#94a3b8"/>
+    <text x="445" y="150" font-size="11.5" fill="#2b8a3e">• inode·bitmap 같은 말 → OK</text>
+    <text x="445" y="170" font-size="11" fill="#46505f">  (둘 다 안 씀 / 둘 다 씀)</text>
+    <text x="445" y="192" font-size="11.5" fill="#c92a2a">• inode만(or +Db) → garbage·2중할당</text>
+    <text x="445" y="214" font-size="11.5" fill="#c92a2a">• bitmap만(or +Db) → lost block(leak)</text>
+    <text x="445" y="240" font-size="11" fill="#5f3dc4">• Db 단독은 결과에 영향 없음</text>
+    <text x="445" y="262" font-size="11" fill="#46505f">  (데이터≠일관성 기준)</text>
+  </svg>
+  <figcaption><b>그림 20-2.</b> 대표 시나리오 4개. <b>inode와 data bitmap이 일치하는가</b>만 보면 된다. 데이터 블록 Db 자체는 일관성 판정에 영향을 주지 않는다.</figcaption>
+  </figure>
+
+  <div class="box trap"><span class="bl"></span><b>함정 핵심 3개:</b> ① <b>"아무것도 안 쓰여 데이터가 사라졌다 → inconsistent"는 거짓.</b> 구조만 일관되면 OK다. ② <b>"inode+bitmap만 쓰이고 데이터 블록은 안 쓰였으면 inconsistent"도 거짓.</b> metadata가 일치하면 consistent(데이터는 garbage일 뿐). ③ inode만 쓰인 것 = garbage read/2중 할당, bitmap만 쓰인 것 = lost block(leak) — <b>둘의 inconsistency 종류가 다르다.</b></div>
+</section>
+
+<!-- ============ 4. fsck ============ -->
+<section id="fsck">
+  <h2><span class="ic">④</span> 해결책 ① — FSCK (File System Checker)</h2>
+  <div class="sec-lead">crash로 inconsistent해진 걸 그냥 둘 수는 없다. fsck는 부팅(mount) 전에 전체를 스캔해 모순을 찾아 고친다.</div>
+
+  <div class="box def"><span class="bl"></span><b>fsck (File System Checker)</b> = file system의 inconsistency를 찾아 repair하는 Unix 툴(Windows의 <b>Scandisk</b>에 해당). <b>file system이 mount되어 사용 가능해지기 전</b>에 실행. crash 후 file system 전체를 스캔해 모순(contradiction)을 찾으면 fix한다.</div>
+
+  <div class="box key"><span class="bl"></span><b>fsck가 검사하는 항목:</b> Inode bitmap consistency · <b>Data bitmap consistency</b> · <b>Inode link count</b> · <b>Duplicated/invalid data block pointers</b> · superblock·inode·directory의 integrity check 등.</div>
+
+  <h3>fsck가 고치는 4가지 대표 inconsistency</h3>
+
+  <div class="box ex"><span class="bl"></span><b>예 1 — Inconsistent data bitmap:</b> inode가 블록 4·5를 가리키는데 data bitmap은 4만 used, 5는 free. → <b>bitmap의 5번을 set</b>해 inode와 일치시킴. <span style="color:#c92a2a">(but 이게 정답일까? append 중이었으면 set이 맞지만, truncate(파일 끝 자르기) 중이었으면 inode 포인터를 끊는 게 맞을 수도. <b>fsck는 어느 쪽이 의도였는지 모른다.</b>)</span></div>
+
+  <div class="box ex"><span class="bl"></span><b>예 2 — Duplicated data block pointers:</b> inode A가 블록 5를, inode B도 블록 5를 가리킴(두 파일이 같은 블록 공유 = 말이 안 됨). → <b>빈 블록을 하나 할당해 내용을 copy</b>하고, bitmap update 후 한쪽 inode가 새 블록을 가리키게 함.</div>
+
+  <div class="box ex"><span class="bl"></span><b>예 3 — Inconsistent link count:</b> inode 2번의 link count는 1인데, 실제로 디렉토리 A의 <code>foo</code>와 디렉토리 B의 <code>bar</code>가 둘 다 inode 2를 가리킴(directory entry 2개). → <b>link count를 실제 entry 수(2)로 고침.</b> (단, delete 중이었는지 hard link 추가 중이었는지는 모름.)</div>
+
+  <div class="box ex"><span class="bl"></span><b>예 4 — Lost file → /lost+found:</b> inode가 valid(bitmap에 used)하고 link 1인데, 어떤 directory entry도 그 inode를 가리키지 않음 → 접근 불가능한 잃어버린 파일. → <b><code>/lost+found</code>에 임시 directory entry를 만들어</b> 그 inode를 가리키게 함. (그래서 crash 후 사라진 파일을 가끔 여기서 찾을 수 있다.)</div>
+
+  <figure>
+  <svg viewBox="0 0 720 200" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <text x="360" y="18" text-anchor="middle" font-size="13" font-weight="700" fill="#1f2733">fsck: inconsistent → 가장 가까운 consistent로 fix</text>
+    <!-- left: inconsistent -->
+    <rect x="30" y="40" width="200" height="120" rx="8" fill="#fdecec" stroke="#e03131"/>
+    <text x="130" y="62" text-anchor="middle" font-size="12" font-weight="700" fill="#c92a2a">Inconsistent</text>
+    <text x="130" y="86" text-anchor="middle" font-size="10.5" fill="#46505f">inode: 블록5 가리킴</text>
+    <text x="130" y="104" text-anchor="middle" font-size="10.5" fill="#46505f">bitmap: 5=free</text>
+    <text x="130" y="130" text-anchor="middle" font-size="10.5" fill="#c92a2a">서로 다른 말</text>
+    <!-- arrows to two outcomes -->
+    <line x1="232" y1="78" x2="300" y2="60" stroke="#2f9e44" stroke-width="2" marker-end="url(#arF1)"/>
+    <line x1="232" y1="122" x2="300" y2="140" stroke="#1971c2" stroke-width="2" marker-end="url(#arF2)"/>
+    <defs><marker id="arF1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker>
+    <marker id="arF2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#1971c2"/></marker></defs>
+    <!-- top: set bitmap -->
+    <rect x="305" y="38" width="200" height="52" rx="7" fill="#e8f8ec" stroke="#2f9e44"/>
+    <text x="405" y="58" text-anchor="middle" font-size="11" font-weight="700" fill="#2b8a3e">bitmap 5=set (append로 간주)</text>
+    <text x="405" y="78" text-anchor="middle" font-size="10" fill="#46505f">fsck의 실제 선택 — 안전한 쪽</text>
+    <!-- bottom: cut ptr -->
+    <rect x="305" y="110" width="200" height="52" rx="7" fill="#eaf0ff" stroke="#3a5bd9"/>
+    <text x="405" y="130" text-anchor="middle" font-size="11" font-weight="700" fill="#28409b">inode 포인터 끊기 (truncate로 간주)</text>
+    <text x="405" y="150" text-anchor="middle" font-size="10" fill="#46505f">이것도 consistent — 어느 게 정답?</text>
+    <!-- right note -->
+    <rect x="520" y="60" width="180" height="80" rx="7" fill="#fff4e0" stroke="#f08c00"/>
+    <text x="610" y="85" text-anchor="middle" font-size="11" font-weight="700" fill="#b5510a">fsck는 정답을 모른다</text>
+    <text x="610" y="105" text-anchor="middle" font-size="10" fill="#46505f">consistent하게는 하지만</text>
+    <text x="610" y="121" text-anchor="middle" font-size="10" fill="#46505f">"correct"인지는 모름</text>
+  </svg>
+  <figcaption><b>그림 20-3.</b> 같은 inconsistency라도 append였는지 truncate였는지에 따라 정답이 다르다. fsck는 둘 다 consistent하게 만들 수 있지만 <b>어느 쪽이 사용자 의도(correct)였는지는 알 수 없다.</b></figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span><b>(교수 강조) fsck의 두 가지 치명적 단점:</b><br>
+    ① <b>느리다.</b> 내부적으로 <b>5 phases</b>로 구성되고, link count 등을 확인하려면 root부터 <b>directory tree 전체와 block pointer를 다 스캔</b>해야 한다(앞쪽 bitmap·inode만 보는 게 아님). "<b>600GB 디스크를 fsck하면 ≈ 70분</b> 걸려요. 하드디스크는 가뜩이나 느린데."<br>
+    ② <b>더 중요한 문제 — correct한 상태로 못 돌린다.</b> intricate한 file system 지식이 필요하고, 어떻게 fix할지 명확하지 않은 경우가 많다. <b>"fsck는 그냥 consistent한 상태로 만들 뿐, 'correct'한 상태인지는 몰라요."</b> (포인터 하나가 사라졌을 때 delete 중이었는지 append 중이었는지 모른다.)</div>
+</section>
+
+<!-- ============ 5. journaling ============ -->
+<section id="journal">
+  <h2><span class="ic">⑤</span> 해결책 ② — Journaling (Write-Ahead Logging)</h2>
+  <div class="sec-lead">fsck만으로는 안 된다 → 현대 file system이 사실상 다 채택. crash가 나도 항상 consistent한 상태에만 있게 만든다.</div>
+
+  <div class="box def"><span class="bl"></span><b>Journaling = Write-Ahead Logging(WAL)</b>: 원본을 write하기 <b>전에(ahead)</b>, 변경 내용(log/journal)을 디스크의 별도 영역(<b>journaling area</b>)에 <b>먼저 기록</b>한다. journal이 disk에 안전하게 쓰인 뒤에야 최종 위치(원본)에 반영(<b>checkpointing</b>)한다. <b>DB transaction</b>에서 온 잘 알려진 기법.</div>
+
+  <div class="box prof"><span class="bl"></span><b>(교수 비유) "연습장에 먼저, 그 다음 원본에":</b> "시험 문제도 연습장에 먼저 쓴 다음에 원본에 옮기잖아요. journaling도 똑같이 <b>연습장(journal area)에 먼저 쓰니까 언제든 원본에 안전하게 반영할 여지가 생겨</b> consistency를 해결할 수 있는 거예요. crash가 나면, journal이 온전하지 않으면 버리고(discard), 완전히 다 쓰였으면 그걸 반영하면(redo) 되니까."</div>
+
+  <div class="box key"><span class="bl"></span><b>왜 atomicity가 보장되나(핵심 원리):</b> 원본 3개 블록을 직접 고치면 일부만 써져 깨진다. 대신 <b>① journal에 3개를 먼저 다 쓰고 ② 다 쓰였음을 확인(commit)한 뒤에 ③ 원본에 반영</b>한다. 그러면 어느 시점에 crash가 나도 — journal이 미완성이면 원본은 그대로(건드린 적 없음), journal이 완성됐으면 그대로 다시 반영 — <b>"전부 반영" 아니면 "전혀 반영 안 됨"의 두 상태만</b> 남는다. = all-or-nothing atomicity.</div>
+
+  <h3>Journaling 3단계</h3>
+  <div class="box def"><span class="bl"></span>
+    <b>Step 1. Journal Write</b> — journal area에 <b>TxB(Transaction Begin, id 포함)</b> + 갱신할 <b>IN'(inode)·DB'(data bitmap)·Db(데이터)</b>를 쓴다. (원본은 아직 안 건드림.)<br>
+    <b>Step 2. Journal Commit</b> — 위 내용이 디스크에 온전히 쓰였음을 확인하고 <b>TxE(Transaction End, commit block)</b>를 쓴다. TxE가 있으면 = "앞의 내용이 모두 안전히 쓰였다"는 표식.<br>
+    <b>Step 3. Checkpoint</b> — 이제서야 <b>원본의 최종 위치(IN'·DB'·Db)에 overwrite</b>한다. 끝나면 journal을 free.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 270" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- timeline -->
+    <line x1="40" y1="240" x2="690" y2="240" stroke="#46505f" stroke-width="1.5" marker-end="url(#tarr)"/>
+    <defs><marker id="tarr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#46505f"/></marker></defs>
+    <text x="690" y="258" text-anchor="end" font-size="11" fill="#46505f">time →</text>
+
+    <!-- Step1 -->
+    <text x="60" y="30" font-size="12.5" font-weight="700" fill="#28409b">Step 1. Journal Write</text>
+    <g transform="translate(40,42)">
+      <rect x="0" y="0" width="44" height="30" fill="#fdecec" stroke="#e03131"/><text x="22" y="14" text-anchor="middle" font-size="10" font-weight="700">TxB</text><text x="22" y="26" text-anchor="middle" font-size="8">id=1</text>
+      <rect x="44" y="0" width="44" height="30" fill="#fdecec" stroke="#e03131"/><text x="66" y="18" text-anchor="middle" font-size="10">IN'</text>
+      <rect x="88" y="0" width="44" height="30" fill="#fdecec" stroke="#e03131"/><text x="110" y="18" text-anchor="middle" font-size="10">DB'</text>
+      <rect x="132" y="0" width="44" height="30" fill="#fdecec" stroke="#e03131"/><text x="154" y="18" text-anchor="middle" font-size="10">Db</text>
+      <rect x="176" y="0" width="44" height="30" fill="#fff" stroke="#cbd3df" stroke-dasharray="3 3"/><text x="198" y="18" text-anchor="middle" font-size="9" fill="#94a3b8">(TxE 없음)</text>
+    </g>
+    <text x="40" y="92" font-size="9.5" fill="#46505f">journal에 TxB·IN'·DB'·Db 기록 (원본 미변경)</text>
+
+    <!-- Step2 -->
+    <text x="290" y="30" font-size="12.5" font-weight="700" fill="#28409b">Step 2. Commit</text>
+    <g transform="translate(290,42)">
+      <rect x="0" y="0" width="40" height="30" fill="#fdecec" stroke="#e03131"/><text x="20" y="14" text-anchor="middle" font-size="9" font-weight="700">TxB</text>
+      <rect x="40" y="0" width="36" height="30" fill="#fdecec" stroke="#e03131"/><text x="58" y="18" text-anchor="middle" font-size="9">IN'</text>
+      <rect x="76" y="0" width="36" height="30" fill="#fdecec" stroke="#e03131"/><text x="94" y="18" text-anchor="middle" font-size="9">DB'</text>
+      <rect x="112" y="0" width="36" height="30" fill="#fdecec" stroke="#e03131"/><text x="130" y="18" text-anchor="middle" font-size="9">Db</text>
+      <rect x="148" y="0" width="44" height="30" fill="#1f2733" stroke="#1f2733"/><text x="170" y="14" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff">TxE</text><text x="170" y="26" text-anchor="middle" font-size="8" fill="#fff">id=1</text>
+    </g>
+    <text x="290" y="92" font-size="9.5" fill="#46505f">TxE 기록 = "앞 3개 안전히 쓰임" 보장</text>
+
+    <!-- Step3 -->
+    <text x="540" y="30" font-size="12.5" font-weight="700" fill="#28409b">Step 3. Checkpoint</text>
+    <g transform="translate(540,42)">
+      <rect x="0" y="0" width="50" height="30" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="25" y="14" text-anchor="middle" font-size="9" font-weight="700">IN'</text><text x="25" y="26" text-anchor="middle" font-size="8">→원본</text>
+      <rect x="52" y="0" width="50" height="30" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="77" y="14" text-anchor="middle" font-size="9" font-weight="700">DB'</text><text x="77" y="26" text-anchor="middle" font-size="8">→원본</text>
+      <rect x="104" y="0" width="50" height="30" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="129" y="14" text-anchor="middle" font-size="9" font-weight="700">Db</text><text x="129" y="26" text-anchor="middle" font-size="8">→원본</text>
+    </g>
+    <text x="540" y="92" font-size="9.5" fill="#2b8a3e">원본 최종 위치에 overwrite → journal free</text>
+
+    <!-- barrier note -->
+    <rect x="40" y="120" width="650" height="42" rx="6" fill="#fff4e0" stroke="#f08c00"/>
+    <text x="55" y="138" font-size="11" font-weight="700" fill="#b5510a">⚙ barrier(flush): Step1·2 사이에 강제. "TxE가 읽히면 앞의 빨간 3개는 반드시 디스크에 있다"를 보장.</text>
+    <text x="55" y="154" font-size="10.5" fill="#46505f">디스크가 write를 reorder할 수 있으므로, TxE를 쓰기 전 모든 journal write를 flush로 강제로 내린다.</text>
+
+    <!-- mark on timeline -->
+    <g font-size="9.5" fill="#46505f">
+      <line x1="150" y1="234" x2="150" y2="246" stroke="#46505f"/><text x="150" y="232" text-anchor="middle">①</text>
+      <line x1="400" y1="234" x2="400" y2="246" stroke="#46505f"/><text x="400" y="232" text-anchor="middle">②</text>
+      <line x1="640" y1="234" x2="640" y2="246" stroke="#46505f"/><text x="640" y="232" text-anchor="middle">③</text>
+    </g>
+  </svg>
+  <figcaption><b>그림 20-4.</b> Journaling WAL 타임라인: <b>Journal Write(TxB·IN'·DB'·Db)</b> → <b>Commit(TxE)</b> → <b>Checkpoint(원본 overwrite)</b> → journal free. TxE는 transaction의 완결 표식이다.</figcaption>
+  </figure>
+
+  <div class="box key"><span class="bl"></span><b>TxE의 의미 + barrier:</b> "<b>컴퓨터를 다시 켰을 때 TxE(End block)가 읽힌다면, 그 앞의 IN'·DB'·Db 3개는 반드시 디스크에 존재한다</b>"가 보장돼야 한다. 디스크가 write를 reorder할 수 있으므로, TxE를 쓰기 전에 <b>barrier(=flush, 디스크 buffer를 platter에 강제로 내림)</b>를 친다. 쉽게는 "<b>write한 순서대로 쓰인다</b>"고 생각하면 된다.</div>
+
+  <div class="box note"><span class="bl"></span><b>journaling이 fsck보다 빠른 이유:</b> recovery 시 <b>journaling area만 스캔</b>하면 된다(전체 디스크 스캔 불필요). 그래서 현대 file system 표준 — <b>Linux Ext3/4, ReiserFS, IBM JFS, SGI XFS, Windows NTFS</b> 등. "USB는 깨질 수 있어도 여러분 메인 디스크는 journaling이 적용돼 있어서 그런 일이 없어요."</div>
+</section>
+
+<!-- ============ 6. recovery ============ -->
+<section id="recovery">
+  <h2><span class="ic">⑥</span> Recovery — 각 시점에 crash나면?</h2>
+  <div class="sec-lead">crash는 어느 단계에서든 날 수 있다. journal 상태(TxE 유무, journal superblock)로 무엇을 할지 결정한다.</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>crash 시점</th><th>journal 상태</th><th>recovery 동작</th></tr>
+    <tr><td>Step 1 이전</td><td>journal·원본 모두 미변경</td><td class="ok">아무것도 안 함 (의미 없음)</td></tr>
+    <tr><td><b>Step 1 ~ 2 사이</b> (commit 전)</td><td>TxB·내용은 있으나 <b>TxE 없음</b></td><td class="ok"><b>journal discard (roll back)</b> → append 전 상태로 복귀</td></tr>
+    <tr><td><b>Step 2 ~ 3 사이</b> (commit 후, checkpoint 중)</td><td><b>TxE 있음</b>, 원본은 일부만 반영(?)</td><td class="ok"><b>redo (roll-forward)</b> → journal 내용으로 원본 최종 위치 overwrite</td></tr>
+    <tr><td>Step 3 이후</td><td>checkpoint 완료(journal superblock이 표시)</td><td class="ok">redo 불필요 → journal free</td></tr>
+  </table></div>
+
+  <div class="box key"><span class="bl"></span><b>두 가지 핵심 동작:</b>
+    <ul>
+      <li><b>Commit 전 crash(TxE 없음) → Discard(roll back):</b> journal write가 미완성이고 <b>원본은 전혀 안 건드렸으므로</b> 그냥 journal을 버리면 된다. file system은 Db append 이전 상태로 안전하게 되돌아간다.</li>
+      <li><b>Commit 후 crash(TxE 있음) → Redo(roll-forward, redo logging):</b> 원본이 일부만 반영됐는지 안 됐는지는 <b>상관없다.</b> 무조건 journal에 있는 IN'·DB'·Db로 원본 최종 위치를 overwrite하면 consistent해진다. <em>"어느 metadata/data 블록이 실제로 update됐었는지는 상관없어요 — 그냥 journal로 다시 덮어쓰면 돼요."</em></li>
+    </ul></div>
+
+  <figure>
+  <svg viewBox="0 0 720 230" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- case 1: discard -->
+    <text x="20" y="22" font-size="12.5" font-weight="700" fill="#1f2733">Recovery (1): commit 전 crash → DISCARD</text>
+    <g transform="translate(20,32)">
+      <rect x="0" y="0" width="40" height="26" fill="#fdecec" stroke="#e03131"/><text x="20" y="17" text-anchor="middle" font-size="9">TxB</text>
+      <rect x="40" y="0" width="36" height="26" fill="#fdecec" stroke="#e03131"/><text x="58" y="17" text-anchor="middle" font-size="9">IN'</text>
+      <rect x="76" y="0" width="36" height="26" fill="#fff" stroke="#94a3b8"/><text x="94" y="17" text-anchor="middle" font-size="9" fill="#c92a2a">??</text>
+      <rect x="112" y="0" width="36" height="26" fill="#fdecec" stroke="#e03131"/><text x="130" y="17" text-anchor="middle" font-size="9">Db</text>
+      <rect x="148" y="0" width="56" height="26" fill="#fff" stroke="#cbd3df" stroke-dasharray="3 3"/><text x="176" y="17" text-anchor="middle" font-size="8.5" fill="#94a3b8">TxE 없음</text>
+      <line x1="220" y1="13" x2="270" y2="13" stroke="#46505f" stroke-width="1.5" marker-end="url(#rec1)"/>
+      <defs><marker id="rec1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#46505f"/></marker></defs>
+      <rect x="278" y="-3" width="180" height="32" rx="6" fill="#e8f8ec" stroke="#2f9e44"/>
+      <text x="368" y="11" text-anchor="middle" font-size="10" font-weight="700" fill="#2b8a3e">journal 버림 → 원본은 I·Da</text>
+      <text x="368" y="24" text-anchor="middle" font-size="9" fill="#46505f">(Db append 전 상태로 roll back)</text>
+    </g>
+    <!-- case 2: redo -->
+    <text x="20" y="115" font-size="12.5" font-weight="700" fill="#1f2733">Recovery (2): commit 후 crash → REDO</text>
+    <g transform="translate(20,125)">
+      <rect x="0" y="0" width="40" height="26" fill="#fdecec" stroke="#e03131"/><text x="20" y="17" text-anchor="middle" font-size="9">TxB</text>
+      <rect x="40" y="0" width="36" height="26" fill="#fdecec" stroke="#e03131"/><text x="58" y="17" text-anchor="middle" font-size="9">IN'</text>
+      <rect x="76" y="0" width="36" height="26" fill="#fdecec" stroke="#e03131"/><text x="94" y="17" text-anchor="middle" font-size="9">DB'</text>
+      <rect x="112" y="0" width="36" height="26" fill="#fdecec" stroke="#e03131"/><text x="130" y="17" text-anchor="middle" font-size="9">Db</text>
+      <rect x="148" y="0" width="46" height="26" fill="#1f2733" stroke="#1f2733"/><text x="171" y="17" text-anchor="middle" font-size="9" font-weight="700" fill="#fff">TxE✔</text>
+      <line x1="200" y1="13" x2="250" y2="13" stroke="#2f9e44" stroke-width="1.8" marker-end="url(#rec2)"/>
+      <defs><marker id="rec2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+      <rect x="258" y="-3" width="210" height="32" rx="6" fill="#e8f8ec" stroke="#2f9e44"/>
+      <text x="363" y="11" text-anchor="middle" font-size="10" font-weight="700" fill="#2b8a3e">journal 내용으로 원본 overwrite</text>
+      <text x="363" y="24" text-anchor="middle" font-size="9" fill="#46505f">(원본이 어떤 상태였든 무조건 redo)</text>
+    </g>
+    <!-- superblock note -->
+    <rect x="500" y="32" width="200" height="120" rx="7" fill="#f1ecfe" stroke="#7048e8"/>
+    <text x="600" y="56" text-anchor="middle" font-size="11" font-weight="700" fill="#5f3dc4">Journal Superblock</text>
+    <text x="600" y="80" text-anchor="middle" font-size="9.5" fill="#46505f">어디까지 checkpoint(cleaning)</text>
+    <text x="600" y="95" text-anchor="middle" font-size="9.5" fill="#46505f">됐는지 위치를 marking</text>
+    <text x="600" y="120" text-anchor="middle" font-size="9.5" fill="#46505f">→ checkpoint 끝난 tx는</text>
+    <text x="600" y="135" text-anchor="middle" font-size="9.5" fill="#46505f">redo 없이 free</text>
+  </svg>
+  <figcaption><b>그림 20-5.</b> commit 전 = discard(roll back), commit 후 = redo(roll-forward). <b>journal superblock</b>은 checkpoint 완료 위치를 기록해 어디까지 free인지 표시한다.</figcaption>
+  </figure>
+
+  <div class="box trap"><span class="bl"></span><b>함정:</b> "<b>commit(TxE) 후에 crash나면 journal을 버린다</b>"는 거짓. commit 후엔 원본이 깨졌을 수 있으니 <b>redo(원본에 다시 반영)</b>해야 한다. discard는 <b>commit 전(TxE 없음)</b>에만. 또 "journaling은 fsck처럼 전체 디스크를 스캔한다"도 거짓 — <b>journal area만</b> 스캔.</div>
+</section>
+
+<!-- ============ 7. 최적화 / data vs ordered ============ -->
+<section id="opt">
+  <h2><span class="ic">⑦</span> Journaling 최적화 & Data vs Ordered vs Writeback</h2>
+  <div class="sec-lead">기본 journaling은 데이터까지 두 번 쓰니 느리다. 실전은 여러 최적화 + metadata만 journal하는 모드를 쓴다.</div>
+
+  <h3>최적화 4가지</h3>
+  <div class="box key"><span class="bl"></span>
+    <b>① Circular log</b> — journal area를 원형 큐로 운용. checkpoint 끝난 transaction을 free로 mark하고 공간을 재사용. (journal area는 수~수십 MB. 큰 파일은 1MB 단위로 끊어 처리하고, journal이 가득 차면 checkpoint로 free될 때까지 기다림 = 동기화 문제로 귀결, 정합성 문제는 없음.)<br>
+    <b>② Batching log updates</b> — 여러 update를 하나의 global transaction으로 buffering해 한 번에 적용(Ext3/4는 약 <b>5초</b> 단위).<br>
+    <b>③ Journal checksums</b> — TxE에 앞 블록들의 checksum을 써둔다. recovery 때 앞 블록을 읽어 checksum을 재계산해 일치하면 transaction이 온전하다고 판단 → <b>journal write와 commit 사이의 write barrier를 제거</b>할 수 있어 성능↑.<br>
+    <b>④ Metadata journaling</b> — 데이터 블록은 journal에서 빼고 metadata만 journal(아래).</div>
+
+  <div class="box prof"><span class="bl"></span><b>(교수 강조) checksum의 직관:</b> "큰 파일을 다운로드 받으면 checksum(해시값)도 같이 받아서, 내가 받은 파일로 해시를 다시 계산해 비교하잖아요. 다르면 '내용이 깨졌다'. journal도 똑같이 <b>TxE의 checksum으로 앞 블록들의 integrity를 검증</b>해요. 그래서 barrier 없이도 transaction 완결성을 알 수 있어요."</div>
+
+  <h3>Data vs Ordered(metadata) vs Writeback — 무엇을 언제 쓰나</h3>
+  <div class="box prof"><span class="bl"></span><b>(교수 강조) 왜 metadata만 journal하나 = double write 문제:</b> "데이터까지 journal하면(data journaling) 파일 <b>내용</b>까지 consistency가 보장돼 안전하지만, <b>write 양이 2배</b>가 돼서 너무 느려요(journal에 한 번, 원본에 한 번). 그런데 file system crash consistency는 원래 <b>metadata의 consistency만 보장하면 된다</b>는 게 기본 방향이라, 데이터는 빼고 metadata만 journal하는 거예요. 그러면 전체 write 총량이 2배가 되진 않죠."</div>
+
+  <div class="box def"><span class="bl"></span><b>Ordered(metadata) journaling</b> = metadata는 journal하되 <b>ordering을 강제</b>: journal commit 전에 <b>관련 데이터 블록을 먼저 디스크(원본)에 강제로 write</b>한다. 순서 = <b>데이터(먼저) → metadata(나중)</b>. 데이터 블록은 journal을 거치지 않고 원본에 바로 쓰되, metadata보다 먼저 쓰이게 강제. <b>Linux Ext3/4의 기본 모드.</b></div>
+
+  <div class="box key"><span class="bl"></span><b>왜 순서를 강제하나 = "not point to garbage":</b> metadata만 journal하면, metadata는 update됐는데 그게 가리키는 데이터 블록은 아직 디스크에 없는 경우가 생긴다 → <b>garbage data가 읽히거나 data leak</b>. ordered 모드는 데이터를 먼저 강제로 써둠으로써 <b>"commit된 metadata가 가리키는 데이터 블록에는 항상 진짜 내용이 있다"</b>를 보장한다. 모든 모드의 핵심 목적 = <b>Not point to garbage.</b></div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>모드</th><th>무엇을 journal</th><th>데이터 write 순서</th><th>장단점</th></tr>
+    <tr><td><b>Data journaling</b><br>(full)</td><td>metadata + <b>데이터</b> 모두</td><td>데이터도 journal에 먼저</td><td class="no">가장 안전(내용까지 일관) · <b>write 2배 → 느림</b></td></tr>
+    <tr><td><b>Ordered</b><br>(metadata, 기본)</td><td>metadata만</td><td class="ok"><b>데이터 → metadata commit</b> 순서 강제(데이터 먼저 원본에)</td><td class="ok">빠름 + garbage 안 가리킴. <b>Linux 기본</b></td></tr>
+    <tr><td><b>Writeback</b><br>(metadata)</td><td>metadata만</td><td>순서 강제 <b>안 함</b></td><td>가장 빠름 · <b>metadata가 garbage를 가리킬 수 있음</b>(데이터가 뒤에 쓰일 수 있어)</td></tr>
+  </table></div>
+
+  <figure>
+  <svg viewBox="0 0 720 180" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- data journaling -->
+    <text x="120" y="20" text-anchor="middle" font-size="12" font-weight="700" fill="#c92a2a">Data journaling</text>
+    <rect x="30" y="32" width="180" height="60" rx="6" fill="#fdecec" stroke="#e03131"/>
+    <text x="120" y="54" text-anchor="middle" font-size="10.5">journal: metadata + 데이터</text>
+    <text x="120" y="74" text-anchor="middle" font-size="10" fill="#c92a2a">데이터까지 2번 write</text>
+    <text x="120" y="108" text-anchor="middle" font-size="10" fill="#46505f">안전 ↑ / 속도 ↓</text>
+
+    <!-- ordered -->
+    <text x="360" y="20" text-anchor="middle" font-size="12" font-weight="700" fill="#2b8a3e">Ordered (기본)</text>
+    <rect x="250" y="32" width="220" height="60" rx="6" fill="#e8f8ec" stroke="#2f9e44"/>
+    <text x="360" y="52" text-anchor="middle" font-size="10.5">① 데이터를 원본에 먼저 write</text>
+    <text x="360" y="70" text-anchor="middle" font-size="10.5">② metadata journal commit</text>
+    <text x="360" y="86" text-anchor="middle" font-size="9.5" fill="#2b8a3e">→ not point to garbage</text>
+    <text x="360" y="108" text-anchor="middle" font-size="10" fill="#46505f">빠름 + 안전 / Linux 기본</text>
+
+    <!-- writeback -->
+    <text x="600" y="20" text-anchor="middle" font-size="12" font-weight="700" fill="#b5510a">Writeback</text>
+    <rect x="500" y="32" width="190" height="60" rx="6" fill="#fff4e0" stroke="#f08c00"/>
+    <text x="595" y="54" text-anchor="middle" font-size="10.5">metadata만 journal</text>
+    <text x="595" y="74" text-anchor="middle" font-size="10" fill="#b5510a">데이터 순서 강제 X</text>
+    <text x="595" y="108" text-anchor="middle" font-size="10" fill="#46505f">가장 빠름 / garbage 위험</text>
+
+    <text x="360" y="140" text-anchor="middle" font-size="11.5" fill="#1f2733" font-weight="700">trade-off: 안전성 ↔ 성능(write 양)</text>
+    <text x="360" y="160" text-anchor="middle" font-size="10.5" fill="#5f3dc4">crash consistency는 본래 metadata 일관성만 보장하면 됨 → ordered가 실전 최적점</text>
+  </svg>
+  <figcaption><b>그림 20-6.</b> 세 모드의 trade-off. data journaling은 안전하나 데이터를 두 번 써 느리고, writeback은 빠르나 garbage를 가리킬 수 있다. <b>ordered</b>(데이터 먼저 → metadata commit)가 안전성과 성능의 균형점.</figcaption>
+  </figure>
+
+  <div class="box note"><span class="bl"></span><b>그 외 일관성 기법(언급):</b> <b>Copy-on-Write(CoW)</b> — 원본을 덮어쓰지 않고 새 위치에 쓴 뒤 포인터만 교체(예: ZFS, Btrfs). <b>Soft updates</b> — write 순서를 신중히 조절해 항상 안전한 inconsistency(예: lost block 같은 회수 가능한 것)만 남게 함. journaling과 함께 crash consistency를 보장하는 대안적 접근들.</div>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[정의·O/X 1순위]</b> crash consistency의 기준 = <b>file system "구조"의 일관성</b>(inode↔bitmap이 같은 말). <b>사용자 데이터 보존 여부는 기준이 아님.</b> "데이터가 사라졌으니 inconsistent" = X.</li>
+    <li><b>[원인]</b> 디스크는 <b>single sector write의 atomicity만</b> 보장 / file system은 한 syscall에 <b>여러 block write</b> → 부분 write로 inconsistent.</li>
+    <li><b>[서술·빈출]</b> append 시 써야 할 <b>3블록 = inode I'·data bitmap·데이터 블록 Db.</b> 7가지 시나리오 중 consistent/inconsistent 판정·이유. <b>규칙: inode·bitmap 같은 말=OK / inode만=garbage·2중할당 / bitmap만=lost block(leak).</b> 데이터 블록 단독은 판정 무관.</li>
+    <li><b>[fsck]</b> mount 전 실행 · <b>전체 디스크 스캔(5 phases)</b> → 느림(600GB≈70분) · <b>correct가 아니라 consistent만</b>(정답을 모름: append vs truncate). 4가지 fix: data bitmap / duplicated ptr / link count / lost file→<code>/lost+found</code>.</li>
+    <li><b>[journaling = WAL]</b> 원본 전에 journal에 먼저. 3단계 = <b>Journal Write(TxB·IN'·DB'·Db) → Commit(TxE) → Checkpoint(원본 overwrite) → free</b>. TxE = transaction 완결 표식, barrier(flush)로 순서 보장.</li>
+    <li><b>[recovery·O/X]</b> <b>commit 전(TxE 없음) → discard(roll back)</b>, <b>commit 후(TxE 있음) → redo(roll-forward)</b>. checkpoint 완료는 journal superblock이 표시. journaling은 <b>journal area만</b> 스캔(빠름).</li>
+    <li><b>[모드 비교·서술]</b> data(데이터까지·2배 느림) vs <b>ordered</b>(metadata만 + 데이터 먼저 강제, Linux 기본) vs writeback(순서 강제 X). 공통 목적 = <b>"not point to garbage"</b>. ordered 순서 = <b>데이터 → metadata commit</b>.</li>
+    <li><b>꼭 외울 것:</b> fsck 600GB≈70분 · 현대 FS(Ext3/4·NTFS·XFS·JFS)는 journaling · Ext3/4 batching ≈5초 · journaling은 DB transaction에서 유래 · CoW/soft updates는 대안.</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">정의 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">crash 후 file system을 봤더니 사용자가 방금 append한 데이터가 사라져 있었다. 따라서 이 file system은 <b>crash consistency가 깨진(inconsistent) 상태</b>이다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> consistency의 기준은 <b>구조의 일관성</b>이지 데이터 보존이 아니다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 아무것도 안 쓰여 append 전 상태로 돌아갔어도 inode·bitmap이 서로 같은 말을 하면 <b>consistent</b>다. 사용자 데이터가 사라졌느냐는 crash consistency의 판정 기준이 아니다(교수 1순위 강조).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">atomicity</span><span class="qpts">±4</span></div>
+    <div class="qbody">디스크는 <b>여러 disk block에 대한 write도 atomic하게</b> 보장하기 때문에, crash가 나도 그 여러 블록은 전부 쓰이거나 전혀 안 쓰인다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 디스크는 <b>single sector write의 atomicity만</b> 보장한다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 여러 블록은 한꺼번에 atomic하게 못 쓴다. 그래서 일부만 쓰이고 crash나는 게 crash consistency 문제의 근원이다. "여러 블록 atomic" = 거짓.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">fsck 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">fsck는 file system을 스캔해 inconsistency를 찾으면, 항상 <b>crash 직전 사용자의 의도(correct한 상태)대로</b> 정확히 복원해 준다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> fsck는 <b>consistent한 상태로 만들 뿐 correct한지는 모른다.</b></div>
+      <div class="expl"><div class="step"><b>왜</b> inode는 블록을 가리키는데 bitmap이 free인 상황이 append 중이었는지 truncate 중이었는지 fsck는 알 수 없다. 그냥 한쪽(보통 bitmap set)으로 일관되게 만들 뿐이다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">recovery 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">journaling에서 <b>Journal Commit(TxE 기록)까지 끝난 뒤</b> checkpoint 도중 crash가 나면, recovery는 그 <b>journal을 그냥 discard</b>하면 된다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> commit 후엔 <b>redo(roll-forward)</b>로 원본에 다시 반영해야 한다.</div>
+      <div class="expl"><div class="step"><b>왜</b> commit 후엔 원본이 일부만 반영돼 깨졌을 수 있다. journal에 완성된 내용이 있으니 그걸로 원본을 overwrite하면 된다. <b>discard는 commit 전(TxE 없음)에만</b> 한다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 5</span><span class="qtype">단계 순서</span><span class="qpts">±4</span></div>
+    <div class="qbody">journaling의 동작 순서는 <b>원본 위치에 먼저 write(checkpoint)한 뒤, journal area에 log를 기록</b>하는 것이다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 이름 그대로 <b>Write-Ahead Logging</b> — journal을 <b>먼저</b> 쓴다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 순서는 Journal Write → Commit → <b>그 다음에야</b> Checkpoint(원본 반영)다. 원본을 먼저 쓰면 부분 write로 깨질 수 있어 journaling의 의미가 없다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 6</span><span class="qtype">ordered 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">Ext3/4의 기본 <b>ordered(metadata) journaling</b>은 데이터 블록까지 journal에 기록하여, 파일 <b>내용(data)의 consistency까지 보장</b>한다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> ordered 모드는 <b>metadata만</b> journal한다. 데이터는 journal을 거치지 않는다.</div>
+      <div class="expl"><div class="step"><b>왜</b> ordered는 데이터 블록을 원본에 바로 쓰되 <b>metadata commit보다 먼저</b> 쓰이게 순서만 강제한다(not point to garbage). 데이터까지 journal하는 건 <b>data journaling</b>(2배 느림)이다. metadata journaling은 데이터 내용의 consistency를 보장하지 않는다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">시나리오 1</span><span class="qtype">crash 판정·서술</span><span class="qpts">+10</span></div>
+    <div class="qbody">파일에 데이터 블록 Db(=block 5)를 append하던 중 crash가 났다. 다시 켜보니 디스크에 <b>data bitmap만 쓰였고</b>(블록5=used), inode와 데이터 블록 Db는 안 쓰였다. (a) consistent인가? (b) 정확히 어떤 문제가 생기는가?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) <b>Inconsistent.</b> (b) data bitmap은 블록5가 in-use라는데 그 블록을 가리키는 inode가 없음 → <b>lost data block(space leak)</b>: file system이 영영 못 쓰는 블록이 됨.</div>
+      <div class="expl"><div class="step"><b>판정 규칙</b> inode와 bitmap이 다른 말을 함 → inconsistent. "bitmap만(또는 bitmap+Db)" 케이스 = lost block 유형.</div><div class="step"><b>대비</b> 반대로 "inode만(또는 inode+Db)"이면 inode가 가리키는데 bitmap은 free → garbage read·2중 할당 유형.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">시나리오 2</span><span class="qtype">crash 판정·서술</span><span class="qpts">+8</span></div>
+    <div class="qbody">같은 append 상황에서 crash 후 보니 <b>inode I'와 data bitmap은 둘 다 쓰였는데 데이터 블록 Db는 안 쓰였다.</b> consistent인가? 그 이유와, 그래도 남는 문제를 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><b>Consistent (OK)</b> — file system metadata가 완전히 일치(inode가 블록5를 가리키고 bitmap도 in-use라 함).</div>
+      <div class="expl"><div class="step"><b>왜 OK</b> crash consistency 기준은 구조의 일관성. inode·bitmap이 같은 말을 하므로 consistent.</div><div class="step"><b>남는 문제</b> Db를 읽으면 <b>garbage(블록5의 옛 내용)</b>가 나올 수 있다. 하지만 이는 데이터 내용 문제일 뿐 구조적 inconsistency가 아니다. (그래서 ordered journaling이 "데이터 먼저 쓰기"로 이 garbage를 막는다.)</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 1</span><span class="qtype">fsck vs journaling</span><span class="qpts">+8</span></div>
+    <div class="qbody">crash consistency 해결책으로 <b>fsck와 journaling</b>을 비교하라. fsck의 두 가지 단점과, journaling이 그것을 어떻게 해결하는지 포함하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>fsck = 사후(post-hoc) 전체 스캔 복구 / journaling = 사전(WAL) 예방.</div>
+      <div class="expl"><div class="step"><b>fsck 단점 ①</b> 느림 — root부터 directory tree·block pointer 전체를 5 phases로 스캔(600GB≈70분).</div><div class="step"><b>fsck 단점 ②</b> correct를 모름 — 가장 가까운 consistent 상태로만 만들 뿐 사용자 의도를 복원 못 함.</div><div class="step"><b>journaling 해결</b> recovery 시 <b>journal area만</b> 스캔하면 되어 빠르고, journal에 의도(변경 내용)가 기록돼 있어 redo/discard로 항상 올바르게 처리 → "정답을 모르는" 문제가 사라진다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 2</span><span class="qtype">3단계·atomicity</span><span class="qpts">+8</span></div>
+    <div class="qbody">journaling이 왜 atomicity(all-or-nothing)를 보장하는지, <b>3단계(Journal Write·Commit·Checkpoint)</b>와 각 시점 crash 시 동작으로 설명하라. TxE의 역할도 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>원본을 건드리기 전 journal에 먼저 쓰므로, crash는 "전혀 반영 안 됨" 또는 "전부 반영"의 두 상태로만 귀결된다.</div>
+      <div class="expl"><div class="step"><b>3단계</b> ① Journal Write: TxB·IN'·DB'·Db를 journal에 기록(원본 미변경). ② Commit: TxE 기록 = "앞 내용 모두 안전히 쓰임" 표식(barrier/flush로 순서 보장). ③ Checkpoint: 원본 최종 위치에 overwrite 후 journal free.</div><div class="step"><b>crash 처리</b> commit 전(TxE 없음) → journal discard(원본 그대로). commit 후(TxE 있음) → redo로 원본 overwrite. 어느 쪽이든 consistent.</div><div class="step"><b>TxE 역할</b> transaction의 완결 표식 + checksum으로 앞 블록 integrity 검증 → all-or-nothing의 경계선.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 3</span><span class="qtype">data vs ordered</span><span class="qpts">+8</span></div>
+    <div class="qbody"><b>Data journaling</b>과 <b>Ordered(metadata) journaling</b>의 trade-off를 설명하라. ordered가 데이터 write 순서를 강제하는 이유("not point to garbage")를 포함하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>data = 안전하나 데이터까지 두 번 써 2배 느림 / ordered = metadata만 journal해 빠르되 데이터를 먼저 강제로 써 garbage를 막음.</div>
+      <div class="expl"><div class="step"><b>data journaling</b> metadata+데이터를 모두 journal → 내용까지 consistency 보장하나 <b>write 양 2배</b> → 느림.</div><div class="step"><b>ordered journaling</b> metadata만 journal(write 총량↓). 단 metadata만 보장하면 metadata가 아직 안 쓰인 데이터 블록을 가리켜 <b>garbage read·data leak</b>이 생길 수 있음.</div><div class="step"><b>순서 강제 이유</b> 그래서 commit 전에 <b>데이터를 원본에 먼저 write</b>(데이터→metadata 순서)하게 강제 → commit된 metadata가 가리키는 데이터에는 항상 진짜 내용이 있음 = <b>not point to garbage</b>. Linux Ext3/4 기본 모드.</div></div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="19_ffs.html"><span class="nl">이전</span><span class="nt">← 19. FFS (Fast File System)</span></a>
+  <a href="index.html"><span class="nl">처음</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="pa3_vm.html"><span class="nl">다음</span><span class="nt">PA3. xv6 Virtual Memory →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 20. Crash Consistency (fsck & Journaling) · 강의 보정 전사 + 슬라이드 종합</div>
+
+</div></body></html>

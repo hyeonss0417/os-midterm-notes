@@ -1,0 +1,454 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>10. Swapping & 페이지 교체 | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-vm"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 10 · PA3 핵심 배경</span>
+  <h1>Swapping & 페이지 교체</h1>
+  <div class="sub">물리 메모리를 넘어서(Beyond Physical Memory) — 메모리를 디스크의 캐시로 쓰는 법, 그리고 누구를 내보낼까?</div>
+  <div class="chips"><span>swap space</span><span>page fault</span><span>OPT·FIFO·LRU·Clock</span><span>Belady's anomaly</span><span>watermark·kswapd</span><span>thrashing·working set</span><span>AMAT</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#concept">개념</a>
+  <a href="#how">How/Where/When</a>
+  <a href="#what">What to swap</a>
+  <a href="#goal">목표·AMAT</a>
+  <a href="#policy">교체정책</a>
+  <a href="#clock">Clock</a>
+  <a href="#thrash">Thrashing</a>
+  <a href="#pa3">PA3 연결</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li><b>Swapping = 메모리를 디스크의 "캐시"로</b> 사용. 메모리에 다 못 담으니, 안 쓰는 페이지는 disk(<b>backing store</b>)로 내리고(swap out) 필요할 때 올린다(swap in). 이게 <b>virtual memory</b>를 가능케 함.</li>
+    <li>핵심 두 operation = <b>page fault</b>(swap-in, demand paging) + <b>page replacement</b>(victim 선택해 swap-out).</li>
+    <li>4가지 축: <b>How</b>(overlay/process/page-level) · <b>Where</b>(swap space vs file) · <b>When</b>(lazy vs watermark+kswapd) · <b>What</b>(페이지 종류별 drop vs swap).</li>
+    <li>교체 정책: <b>OPT</b>(미래 최장 미사용, 이론상 최적·구현불가) → <b>FIFO</b>(Belady's anomaly!) → <b>LRU</b>(stack, anomaly 없음) → <b>RANDOM</b> → 실전은 <b>Clock</b>(LRU 근사, reference bit).</li>
+    <li><b>AMAT = P_hit·T_M + P_miss·T_D</b>. T_D≫T_M(10만~100만 배)라 <b>miss(page fault) 최소화가 전부</b>.</li>
+    <li><b>Thrashing</b> = working set 합 > 물리 메모리 → 계속 paging만 함 → CPU util 급락.</li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① reference string 주고 FIFO/LRU/OPT <b>fault 수 계산</b>(빈출!) ② Belady's anomaly O/X·계산 ③ Clock 동작 O/X(R-bit 처리 함정) ④ "어떤 페이지가 swap 대상?"(drop vs swap) 매칭 ⑤ AMAT 계산 ⑥ watermark 2개 이유·thrashing 서술.</p>
+</div>
+
+<!-- ============ 1. 개념 ============ -->
+<section id="concept">
+  <h2><span class="ic">①</span> Swapping이란: 메모리를 디스크의 캐시로</h2>
+  <div class="sec-lead">접근하는 데이터(locality)는 계속 바뀌는데 메모리는 작다 → 메모리·디스크 사이에서 페이지를 교환.</div>
+
+  <div class="box def"><span class="bl"></span>
+    <b>Swapping</b> = locality가 바뀌어 새 데이터가 필요할 때, 메모리에 있던 페이지를 disk로 내려보내고(swap out) 필요한 페이지를 disk에서 올리는(swap in), <b>메모리↔디스크 데이터 교환</b>. 즉 <b>main memory(DRAM)를 disk의 cache처럼</b> 쓰는 memory hierarchy 동작을 OS가 담당한다.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 230" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif">
+    <!-- memory -->
+    <rect x="40" y="40" width="180" height="150" rx="8" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="2"/>
+    <text x="130" y="30" text-anchor="middle" font-size="14" font-weight="700" fill="#28409b">Physical Memory (DRAM)</text>
+    <text x="130" y="58" text-anchor="middle" font-size="11" fill="#46505f">작고 빠름 · "cache" 역할</text>
+    <g font-size="12" fill="#1f2733" text-anchor="middle">
+      <rect x="55" y="70" width="150" height="22" fill="#fff" stroke="#94a3b8"/><text x="130" y="85">page A (in use)</text>
+      <rect x="55" y="96" width="150" height="22" fill="#fff" stroke="#94a3b8"/><text x="130" y="111">page B (in use)</text>
+      <rect x="55" y="122" width="150" height="22" fill="#e8f8ec" stroke="#2f9e44"/><text x="130" y="137">free frame</text>
+      <rect x="55" y="148" width="150" height="22" fill="#fff" stroke="#94a3b8"/><text x="130" y="163">page C</text>
+    </g>
+    <!-- disk -->
+    <rect x="500" y="30" width="180" height="170" rx="8" fill="#fff4e0" stroke="#f08c00" stroke-width="2"/>
+    <text x="590" y="20" text-anchor="middle" font-size="14" font-weight="700" fill="#b5510a">Disk (Swap space)</text>
+    <text x="590" y="48" text-anchor="middle" font-size="11" fill="#46505f">크고 느림(10⁵~10⁶배)</text>
+    <g font-size="12" fill="#1f2733" text-anchor="middle">
+      <rect x="515" y="58" width="150" height="20" fill="#fff" stroke="#c79a52"/><text x="590" y="72">slot: page X</text>
+      <rect x="515" y="80" width="150" height="20" fill="#fff" stroke="#c79a52"/><text x="590" y="94">slot: page Y</text>
+      <rect x="515" y="102" width="150" height="20" fill="#fff" stroke="#c79a52"/><text x="590" y="116">free slot</text>
+      <rect x="515" y="124" width="150" height="20" fill="#fff" stroke="#c79a52"/><text x="590" y="138">slot: page Z</text>
+      <rect x="515" y="146" width="150" height="20" fill="#fff" stroke="#c79a52"/><text x="590" y="160">free slot</text>
+    </g>
+    <!-- arrows -->
+    <defs><marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#e03131"/></marker>
+    <marker id="ag" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <line x1="225" y1="95" x2="495" y2="80" stroke="#e03131" stroke-width="2.5" marker-end="url(#ar)"/>
+    <text x="360" y="80" text-anchor="middle" font-size="12.5" font-weight="700" fill="#e03131">swap out / page out</text>
+    <line x1="495" y1="150" x2="225" y2="135" stroke="#2f9e44" stroke-width="2.5" marker-end="url(#ag)"/>
+    <text x="360" y="155" text-anchor="middle" font-size="12.5" font-weight="700" fill="#2f9e44">swap in / page in (= page fault)</text>
+  </svg>
+  <figcaption><b>그림 10-1.</b> 메모리에 다 못 담는 데이터를 disk(backing store)와 교환. <b>최대 주소공간 = (물리 메모리 frame 수) + (swap space frame 수)</b>.</figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span>"컴퓨터 아키텍처에서 메모리↔캐시 interaction을 배웠다면, OS의 마지막 파트는 그 한 단계 아래 — <b>main memory↔disk</b> 사이의 데이터 교환을 OS가 관리하는 것이다."</div>
+</section>
+
+<!-- ============ 2. How / Where / When ============ -->
+<section id="how">
+  <h2><span class="ic">②</span> How / Where / When to Swap</h2>
+  <div class="sec-lead">swapping을 실제로 구현하려면 "어느 단위로 · 어디에 · 언제" 할지를 정해야 한다.</div>
+
+  <h3>How to swap — 세 가지 단위</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>방식</th><th>단위</th><th>누가 관리</th><th>비고</th></tr>
+    <tr><td>Memory overlay</td><td>프로그램 단계(수동)</td><td><b>프로그래머</b>가 직접 data movement</td><td>과거(8086 DOS). OS 도움 없음</td></tr>
+    <tr><td>Process-level</td><td>프로세스 통째로</td><td>OS</td><td>메모리 부족 시 프로세스 freeze→전체 swap out, 나중에 통째 swap in. <b>모바일에서 부활</b></td></tr>
+    <tr><td><b>Page-level</b> ★</td><td>페이지 단위</td><td>OS</td><td><b>현대 OS 표준.</b> PTE present bit + page fault로 구현</td></tr>
+  </table></div>
+  <div class="box ex"><span class="bl"></span><b>모바일 process-level:</b> 스마트폰은 foreground 앱만 CPU를 받고 background 앱은 통째로 swap/compaction. (단, 화면에서 위로 swipe해 "종료"하는 건 <em>swap이 아니라 kill</em> — 멈췄다 재개하는 process-level swapping과는 다름.) 안드로이드(리눅스 기반)는 page-level이 기본이고 앱 단위 swap도 함.</div>
+  <div class="box note"><span class="bl"></span>모바일이 메모리에 빡빡한 이유 = <b>배터리</b>. DRAM은 주기적 <b>refresh</b>가 필요해 용량↑ = 전력↑. 그래서 크기·CPU를 배터리와 balance.</div>
+
+  <h3>Where to swap — swap space vs file system</h3>
+  <ul>
+    <li><b>Swap partition (swap space):</b> 디스크에 페이지 크기로 잘라둔 전용 파티션. <b>우리 PA3가 쓰는 방식.</b></li>
+    <li><b>File:</b> 큰 파일 하나를 swap 용도로. (Windows의 페이지 파일 등) — 설정에서 끌 수도 있음.</li>
+  </ul>
+  <div class="box key"><span class="bl"></span>swap space 도입 후 <b>시스템이 다룰 수 있는 최대 페이지 수 = 물리 메모리 frame 수 + swap space frame 수.</b> 이게 사용 가능한 virtual memory(주소공간) 크기를 결정한다.</div>
+
+  <h3>When to swap — lazy vs watermark</h3>
+  <div class="grid2">
+    <div class="box trap"><span class="bl"></span><b>Lazy approach</b>: free page가 <b>0이 될 때까지</b> 두고, page fault 시 그때 victim을 swap out. → fault 1번에 disk I/O <b>2번</b>(victim out + 새 page in) → 2배 느림. disk는 너무 느려서 비현실적.</div>
+    <div class="box tip"><span class="bl"></span><b>Proactive(watermark)</b>: OS가 free page를 미리 확보. free page가 <b>low watermark</b> 밑으로 떨어지면 background daemon(<b>kswapd</b>)이 swap out 시작 → <b>high watermark</b>까지 채우면 멈춤. fault 시 disk I/O <b>1번</b>이면 됨.</div>
+  </div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif">
+    <line x1="60" y1="210" x2="690" y2="210" stroke="#46505f" stroke-width="1.5"/>
+    <line x1="60" y1="210" x2="60" y2="30" stroke="#46505f" stroke-width="1.5"/>
+    <text x="375" y="240" text-anchor="middle" font-size="12" fill="#46505f">time →</text>
+    <text x="30" y="120" text-anchor="middle" font-size="12" fill="#46505f" transform="rotate(-90 30 120)">free pages</text>
+    <!-- watermarks -->
+    <line x1="60" y1="70" x2="690" y2="70" stroke="#1971c2" stroke-dasharray="6 4" stroke-width="1.5"/><text x="695" y="74" font-size="11" fill="#1971c2">High WM</text>
+    <line x1="60" y1="130" x2="690" y2="130" stroke="#e8590c" stroke-dasharray="6 4" stroke-width="1.5"/><text x="695" y="134" font-size="11" fill="#e8590c">Low WM</text>
+    <line x1="60" y1="175" x2="690" y2="175" stroke="#2f9e44" stroke-dasharray="3 3" stroke-width="1.3"/><text x="695" y="179" font-size="11" fill="#2f9e44">min WM (Linux)</text>
+    <!-- free page curve: drop to low, kswapd raises to high, repeat -->
+    <polyline points="60,60 200,130 240,72 360,130 400,72 520,150 540,128 560,170 600,150 640,176 670,150" fill="none" stroke="#e03131" stroke-width="2.5"/>
+    <text x="210" y="60" font-size="10.5" fill="#2b8a3e">kswapd↑</text>
+    <text x="470" y="120" font-size="10.5" fill="#46505f">기울기 완만(kswapd 보조)</text>
+    <text x="585" y="140" font-size="10.5" fill="#2f9e44">min 이하: allocating proc 직접 회수(lazy)</text>
+  </svg>
+  <figcaption><b>그림 10-2.</b> free page가 Low WM↓ → kswapd가 High WM까지 회수. <b>경계를 2개 두는 이유:</b> 1개면 경계 근처에서 kswapd가 켜졌다 꺼졌다(thrash)를 너무 자주 반복. 리눅스는 <b>min watermark</b>(3번째)를 추가 — 그 아래로 가면 fault 낸 프로세스가 직접 swap out(lazy fault).</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 3. What to swap ============ -->
+<section id="what">
+  <h2><span class="ic">③</span> What to Swap — 페이지 종류별 처리 (drop vs swap)</h2>
+  <div class="sec-lead">모든 페이지를 swap하는 게 아니다. "disk에 원본이 있나? 수정됐나?"로 갈린다. <b>매칭 문제 단골.</b></div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>페이지 종류</th><th>처리</th><th>이유</th></tr>
+    <tr><td>kernel code / kernel data / page table / kernel stack</td><td class="no">swap 안 함</td><td>항상 필요 + 용량 작음 + swap 코드 자체가 swap되면 안 됨(복잡·보안)</td></tr>
+    <tr><td>user <b>code</b> page</td><td>clean: <b>drop(discard)</b></td><td>실행 파일에 <b>원본이 disk에 이미 존재</b> → 다시 읽으면 됨</td></tr>
+    <tr><td>user <b>data</b> page</td><td>수정 X: drop / 수정 O: <b>swap out</b></td><td>원본은 실행 파일에 있으나, 변경됐으면 보존 필요</td></tr>
+    <tr><td>user <b>heap / stack</b> (anonymous page)</td><td class="ok">반드시 <b>swap out</b></td><td><b>backing 파일(원본)이 없음</b> → disk에 안 써두면 복구 불가. <b>← PA3 swap 대상</b></td></tr>
+    <tr><td>file page / page cache</td><td>수정 X: drop / 수정 O: <b>file system에 write back</b></td><td>파일에 해당 → swap space가 아니라 <b>파일 영역</b>에 기록</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>함정 핵심:</b> ① user <b>code</b>는 swap이 아니라 <b>drop</b>(원본이 실행파일에 있음). ② <b>anonymous page(heap/stack)</b>는 원본이 없어 <b>drop 불가 → 반드시 swap out</b>. ③ file page 수정본은 swap space가 아니라 <b>file system</b>으로.</div>
+</section>
+
+<!-- ============ 4. 목표 + AMAT ============ -->
+<section id="goal">
+  <h2><span class="ic">④</span> 교체 정책의 목표 & AMAT</h2>
+  <div class="sec-lead">"누구를 내보내야 성능이 가장 좋은가?" = page fault(miss)를 최소화하는 victim 선택.</div>
+  <div class="box key"><span class="bl"></span>page replacement 정책의 <b>goal = page fault(miss) 최소화</b>. miss가 곧 disk 접근이고, disk는 메모리보다 <b>10만~100만 배</b> 느리기 때문.</div>
+  <div class="formula"><b>AMAT</b> (Average Memory Access Time)
+= P_Hit × T_M  +  P_Miss × T_D
+  · T_M = 메모리 접근 시간,  T_D = 디스크 접근 시간
+  · T_D ≫ T_M (10⁵~10⁶배)  ⇒  <b>P_Miss를 줄이는 게 사실상 전부</b></div>
+  <div class="box ex"><span class="bl"></span><b>예:</b> T_M=100ns, T_D=10ms(=10,000,000ns)일 때<br>hit 99% → AMAT = 0.99·100 + 0.01·10⁷ = 99 + <b>100,000</b> ≈ 100µs<br>hit 99.9% → AMAT = 0.999·100 + 0.001·10⁷ = 99.9 + <b>10,000</b> ≈ 10µs<br>→ hit rate 0.9%p 차이로 AMAT가 <b>10배</b>. miss가 지배한다.</div>
+</section>
+
+<!-- ============ 5. 교체 정책 ============ -->
+<section id="policy">
+  <h2><span class="ic">⑤</span> 교체 정책: OPT · FIFO · LRU · RANDOM</h2>
+  <div class="sec-lead">공통 예제 reference string: <b>1 2 3 4 1 2 5 1 2 3 4 5</b> (frame 3개). 빨강=Miss, 초록=Hit.</div>
+
+  <h3>OPT (Belady's MIN) — 최적, 그러나 구현 불가</h3>
+  <div class="box def"><span class="bl"></span><b>OPT/MIN</b>: 교체가 필요할 때 <b>가장 먼 미래에 사용될 페이지</b>를 victim으로. 이론상 page fault 최소(최적)지만 <b>미래를 알아야 해서 구현 불가</b> → 다른 정책의 성능 비교 기준으로만 사용.</div>
+
+  <h3>FIFO — 가장 오래 "올라온" 페이지 제거</h3>
+  <div class="box def"><span class="bl"></span><b>FIFO</b>: 메모리에 <b>가장 먼저 올라온</b> 페이지를 제거. 구현 쉬움(들어온 순서만 관리). 단점: 자주 쓰여도 오래됐다고 쫓겨남 + <b>Belady's anomaly</b>.</div>
+
+  <h3>LRU — 가장 오래 "전에 접근한" 페이지 제거</h3>
+  <div class="box def"><span class="bl"></span><b>LRU (Least Recently Used)</b>: 가장 오래전에 <b>접근(access)</b>한 페이지를 제거. (FIFO=올라온 시점, LRU=접근 시점!) 과거 history로 미래 예측. <b>stack 알고리즘</b>으로 구현 → Belady's anomaly 없음. locality에 강함.</div>
+
+  <figure>
+  <svg viewBox="0 0 740 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <text x="20" y="24" font-size="13" font-weight="700" fill="#1f2733">Reference:</text>
+    <!-- header ref string -->
+    <g text-anchor="middle" font-weight="700">
+      <!-- 12 columns starting x=120 width 44 -->
+      <!-- refs: 1 2 3 4 1 2 5 1 2 3 4 5 -->
+      <g fill="#1f2733">
+        <text x="142" y="24">1</text><text x="186" y="24">2</text><text x="230" y="24">3</text><text x="274" y="24">4</text>
+        <text x="318" y="24">1</text><text x="362" y="24">2</text><text x="406" y="24">5</text><text x="450" y="24">1</text>
+        <text x="494" y="24">2</text><text x="538" y="24">3</text><text x="582" y="24">4</text><text x="626" y="24">5</text>
+      </g>
+    </g>
+    <!-- helper: rows of M/H. function mental -->
+    <!-- Row labels -->
+    <g font-size="12.5" font-weight="700" fill="#28409b">
+      <text x="20" y="58">OPT</text><text x="20" y="90">FIFO</text><text x="20" y="122">LRU</text><text x="20" y="154">RANDOM</text>
+    </g>
+    <!-- We render 12 cells per row; M=red H=green -->
+    <!-- OPT: M M M M H H M H H M M H -->
+    <g font-size="11" text-anchor="middle">
+      <!-- OPT y=48 height20 -->
+      <!-- pattern arrays inline -->
+      <!-- col x = 120 + i*44 ; cell width 40 -->
+      <!-- OPT -->
+      <g transform="translate(0,44)">
+        <rect x="122" y="0" width="40" height="20" fill="#fdecec"/><rect x="166" y="0" width="40" height="20" fill="#fdecec"/><rect x="210" y="0" width="40" height="20" fill="#fdecec"/><rect x="254" y="0" width="40" height="20" fill="#fdecec"/><rect x="298" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="342" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="386" y="0" width="40" height="20" fill="#fdecec"/><rect x="430" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="474" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="518" y="0" width="40" height="20" fill="#fdecec"/><rect x="562" y="0" width="40" height="20" fill="#fdecec"/><rect x="606" y="0" width="40" height="20" fill="#e8f8ec"/>
+        <g fill="#46505f"><text x="142" y="14">M</text><text x="186" y="14">M</text><text x="230" y="14">M</text><text x="274" y="14">M</text><text x="318" y="14">H</text><text x="362" y="14">H</text><text x="406" y="14">M</text><text x="450" y="14">H</text><text x="494" y="14">H</text><text x="538" y="14">M</text><text x="582" y="14">M</text><text x="626" y="14">H</text></g>
+        <text x="690" y="14" font-weight="700" fill="#2b8a3e">7/12</text>
+      </g>
+      <!-- FIFO M M M M M M M H H M M H -->
+      <g transform="translate(0,76)">
+        <rect x="122" y="0" width="40" height="20" fill="#fdecec"/><rect x="166" y="0" width="40" height="20" fill="#fdecec"/><rect x="210" y="0" width="40" height="20" fill="#fdecec"/><rect x="254" y="0" width="40" height="20" fill="#fdecec"/><rect x="298" y="0" width="40" height="20" fill="#fdecec"/><rect x="342" y="0" width="40" height="20" fill="#fdecec"/><rect x="386" y="0" width="40" height="20" fill="#fdecec"/><rect x="430" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="474" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="518" y="0" width="40" height="20" fill="#fdecec"/><rect x="562" y="0" width="40" height="20" fill="#fdecec"/><rect x="606" y="0" width="40" height="20" fill="#e8f8ec"/>
+        <g fill="#46505f"><text x="142" y="14">M</text><text x="186" y="14">M</text><text x="230" y="14">M</text><text x="274" y="14">M</text><text x="318" y="14">M</text><text x="362" y="14">M</text><text x="406" y="14">M</text><text x="450" y="14">H</text><text x="494" y="14">H</text><text x="538" y="14">M</text><text x="582" y="14">M</text><text x="626" y="14">H</text></g>
+        <text x="690" y="14" font-weight="700" fill="#e8590c">9/12</text>
+      </g>
+      <!-- LRU M M M M M M M H H M M M -->
+      <g transform="translate(0,108)">
+        <rect x="122" y="0" width="40" height="20" fill="#fdecec"/><rect x="166" y="0" width="40" height="20" fill="#fdecec"/><rect x="210" y="0" width="40" height="20" fill="#fdecec"/><rect x="254" y="0" width="40" height="20" fill="#fdecec"/><rect x="298" y="0" width="40" height="20" fill="#fdecec"/><rect x="342" y="0" width="40" height="20" fill="#fdecec"/><rect x="386" y="0" width="40" height="20" fill="#fdecec"/><rect x="430" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="474" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="518" y="0" width="40" height="20" fill="#fdecec"/><rect x="562" y="0" width="40" height="20" fill="#fdecec"/><rect x="606" y="0" width="40" height="20" fill="#fdecec"/>
+        <g fill="#46505f"><text x="142" y="14">M</text><text x="186" y="14">M</text><text x="230" y="14">M</text><text x="274" y="14">M</text><text x="318" y="14">M</text><text x="362" y="14">M</text><text x="406" y="14">M</text><text x="450" y="14">H</text><text x="494" y="14">H</text><text x="538" y="14">M</text><text x="582" y="14">M</text><text x="626" y="14">M</text></g>
+        <text x="690" y="14" font-weight="700" fill="#c92a2a">10/12</text>
+      </g>
+      <!-- RANDOM M M M M H H M H H M M M -->
+      <g transform="translate(0,140)">
+        <rect x="122" y="0" width="40" height="20" fill="#fdecec"/><rect x="166" y="0" width="40" height="20" fill="#fdecec"/><rect x="210" y="0" width="40" height="20" fill="#fdecec"/><rect x="254" y="0" width="40" height="20" fill="#fdecec"/><rect x="298" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="342" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="386" y="0" width="40" height="20" fill="#fdecec"/><rect x="430" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="474" y="0" width="40" height="20" fill="#e8f8ec"/><rect x="518" y="0" width="40" height="20" fill="#fdecec"/><rect x="562" y="0" width="40" height="20" fill="#fdecec"/><rect x="606" y="0" width="40" height="20" fill="#fdecec"/>
+        <g fill="#46505f"><text x="142" y="14">M</text><text x="186" y="14">M</text><text x="230" y="14">M</text><text x="274" y="14">M</text><text x="318" y="14">H</text><text x="362" y="14">H</text><text x="406" y="14">M</text><text x="450" y="14">H</text><text x="494" y="14">H</text><text x="538" y="14">M</text><text x="582" y="14">M</text><text x="626" y="14">M</text></g>
+        <text x="690" y="14" font-weight="700" fill="#e8590c">8/12</text>
+      </g>
+    </g>
+    <text x="20" y="290" font-size="11.5" fill="#c92a2a">⚠ 이 string에선 FIFO(9) &lt; LRU(10): 짧은 특정 string에선 LRU가 항상 우월하진 않음(일반 locality·anomaly에서 유리).</text>
+  </svg>
+  <figcaption><b>그림 10-3.</b> 동일 reference string의 정책별 hit/miss. <b>OPT 7 &lt; RANDOM 8 &lt; FIFO 9 &lt; LRU 10</b> (이 예제 한정). 시험에선 string을 주고 직접 채워 fault 수를 세게 한다.</figcaption>
+  </figure>
+
+  <h3>LRU의 stack 알고리즘 — 접근하면 top으로</h3>
+  <p>page를 접근할 때마다 stack <b>top</b>에 올리고, frame 개수 경계 <b>아래로 밀려난 페이지가 victim</b>. top에 가까울수록 최근 접근. → frame을 늘리면 경계만 내려가므로 <b>fault가 늘 수 없음(anomaly 없음)</b>.</p>
+
+  <h3>⚠ Belady's anomaly (FIFO만의 병)</h3>
+  <div class="box trap"><span class="bl"></span>상식: frame↑ → fault↓. 그런데 <b>FIFO는 frame을 늘렸는데 fault가 늘기도</b> 한다. 같은 string에서 <b>frame 3개 = 9/12, frame 4개 = 10/12</b>.</div>
+  <figure>
+  <svg viewBox="0 0 720 120" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <text x="20" y="40" font-size="13" font-weight="700" fill="#28409b">FIFO 3 frame</text>
+    <text x="20" y="90" font-size="13" font-weight="700" fill="#28409b">FIFO 4 frame</text>
+    <rect x="180" y="24" width="120" height="26" rx="5" fill="#e8f8ec" stroke="#2f9e44"/><text x="240" y="42" text-anchor="middle" font-weight="700" fill="#2b8a3e">9 faults / 12</text>
+    <rect x="180" y="74" width="120" height="26" rx="5" fill="#fdecec" stroke="#e03131"/><text x="240" y="92" text-anchor="middle" font-weight="700" fill="#c92a2a">10 faults / 12</text>
+    <text x="330" y="65" font-size="14" font-weight="700" fill="#e03131">메모리를 늘렸는데 fault가 더 늘었다! (anomaly)</text>
+    <text x="330" y="88" font-size="11.5" fill="#46505f">LRU/OPT 같은 stack 알고리즘은 이런 현상 없음</text>
+  </svg>
+  <figcaption><b>그림 10-4.</b> Belady's anomaly — FIFO 전용 결함.</figcaption>
+  </figure>
+
+  <h3>RANDOM & LFU</h3>
+  <ul>
+    <li><b>RANDOM</b>: 무작위 victim. bookkeeping 불필요 → 구현 쉬움. 의외로 성능이 나쁘지 않아 "random을 이기기 어렵다"는 말도 있음.</li>
+    <li><b>LFU (Least Frequently Used)</b>: 접근 <b>빈도</b>가 가장 낮은 페이지 제거(LRU=최근성, LFU=빈도).</li>
+  </ul>
+
+  <h3>워크로드별 비교 (성능 직관)</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>워크로드</th><th>특징</th><th>승자</th></tr>
+    <tr><td>100% random</td><td>uniform random access</td><td>OPT만 우월, FIFO/LRU/RANDOM은 frame 수에 비례(동일)</td></tr>
+    <tr><td>80-20 (locality)</td><td>20% 페이지에 access 80% 집중 — <b>일반적</b></td><td><b>LRU</b>가 OPT에 근접, FIFO/RANDOM은 열위</td></tr>
+    <tr><td>looping (순차 반복)</td><td>50개 페이지를 0..49 반복</td><td>frame&lt;50이면 LRU/FIFO는 hit≈0(최악!) → 이땐 RANDOM/맞춤 정책이 유리</td></tr>
+  </table></div>
+
+  <h3>LRU를 진짜 구현하면? (그래서 Clock으로)</h3>
+  <div class="grid2">
+    <div class="box"><b>Software</b>: page frame을 접근순 doubly-linked list로. 접근 시 top으로 이동 = O(1)(prev 포인터 보유). 그러나 <b>매 메모리 접근마다 list 조작(추가 메모리 쓰기)</b> → 메모리 접근 자체가 느려짐. (replacement는 빠름)</div>
+    <div class="box"><b>Hardware</b>: frame마다 timestamp register, 접근 시 clock값 기록. 메모리 접근은 빠르나 <b>victim 찾으려면 전체 scan</b>(최소 timestamp) → replacement가 느림.</div>
+  </div>
+  <div class="box key"><span class="bl"></span>둘 다 overhead가 커서 실제론 <b>정확한 LRU 대신 근사(approximation) = Clock 알고리즘</b>을 쓴다.</div>
+</section>
+
+<!-- ============ 6. Clock ============ -->
+<section id="clock">
+  <h2><span class="ic">⑥</span> Clock 알고리즘 (LRU 근사 · Second Chance)</h2>
+  <div class="sec-lead">PTE의 <b>reference bit</b>(접근되면 CPU가 1로 set)를 이용. FIFO + 한 번의 기회.</div>
+  <div class="box def"><span class="bl"></span><b>Clock</b>: page frame을 원형(시계)으로 배열, clock hand가 돈다. replacement가 필요할 때 hand가 가리키는 페이지의 <b>R bit</b>를 검사:
+    <ul><li><b>R == 1</b> → "최근 접근됨" → R을 <b>0으로 clear하고 한 칸 전진</b>(기회 부여, second chance).</li><li><b>R == 0</b> → 한 바퀴 동안 접근 없었음 → <b>victim 선택!</b></li></ul>
+  </div>
+  <figure>
+  <svg viewBox="0 0 460 260" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <circle cx="230" cy="130" r="95" fill="#f7f9fc" stroke="#94a3b8"/>
+    <!-- 8 frames around -->
+    <g text-anchor="middle">
+      <circle cx="230" cy="45" r="20" fill="#fdecec" stroke="#e03131"/><text x="230" y="42">A</text><text x="230" y="56" font-size="10">R=1</text>
+      <circle cx="290" cy="70" r="20" fill="#fdecec" stroke="#e03131"/><text x="290" y="67">B</text><text x="290" y="81" font-size="10">R=1</text>
+      <circle cx="315" cy="130" r="20" fill="#e8f8ec" stroke="#2f9e44"/><text x="315" y="127">C</text><text x="315" y="141" font-size="10">R=0</text>
+      <circle cx="290" cy="190" r="20" fill="#fdecec" stroke="#e03131"/><text x="290" y="187">D</text><text x="290" y="201" font-size="10">R=1</text>
+      <circle cx="230" cy="215" r="20" fill="#e8f8ec" stroke="#2f9e44"/><text x="230" y="212">E</text><text x="230" y="226" font-size="10">R=0</text>
+      <circle cx="170" cy="190" r="20" fill="#fdecec" stroke="#e03131"/><text x="170" y="187">F</text><text x="170" y="201" font-size="10">R=1</text>
+      <circle cx="145" cy="130" r="20" fill="#fdecec" stroke="#e03131"/><text x="145" y="127">G</text><text x="145" y="141" font-size="10">R=1</text>
+      <circle cx="170" cy="70" r="20" fill="#fdecec" stroke="#e03131"/><text x="170" y="67">H</text><text x="170" y="81" font-size="10">R=1</text>
+    </g>
+    <!-- hand pointing to A -->
+    <line x1="230" y1="130" x2="230" y2="68" stroke="#1971c2" stroke-width="3" marker-end="url(#ar2)"/>
+    <defs><marker id="ar2" markerWidth="10" markerHeight="10" refX="6" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#1971c2"/></marker></defs>
+    <text x="230" y="135" text-anchor="middle" font-size="11" fill="#1971c2">hand</text>
+    <text x="378" y="120" font-size="11.5" fill="#46505f">hand가 A→…</text>
+    <text x="378" y="138" font-size="11.5" fill="#e03131">R=1: clear후 전진</text>
+    <text x="378" y="156" font-size="11.5" fill="#2b8a3e">R=0(C 또는 E): victim</text>
+  </svg>
+  <figcaption><b>그림 10-5.</b> Clock = FIFO에 second chance. hand는 마지막 멈춘 곳을 기억해 이어서 돈다. <b>R bit set은 clock과 무관하게 CPU가 접근 시 수행.</b></figcaption>
+  </figure>
+  <div class="box trap"><span class="bl"></span><b>함정:</b> "R bit=1이면 즉시 evict" → <b>X</b>. R=1은 clear만 하고 넘어간다. <b>R=0이 victim.</b></div>
+  <h4>Clock의 확장</h4>
+  <ul>
+    <li><b>Active/Inactive list</b>: 자주 쓰는 active 페이지는 빼고 inactive 안에서만 victim 탐색(순회 빨라짐).</li>
+    <li><b>Software counter</b>: R=0인 페이지들 사이의 recency 구분이 안 되는 문제 → "0으로 있은 지 몇 바퀴" counter로 더 오래된 0을 우선 evict.</li>
+    <li><b>dirty(modify) bit</b>: clean 페이지를 우선 evict(=drop, write 불필요). dirty면 swap write 비용 발생.</li>
+  </ul>
+  <h4>I/O 최적화</h4>
+  <ul>
+    <li><b>Prefetching</b>: fault(demand miss)난 페이지뿐 아니라 인접/곧 쓸 페이지도 미리 가져옴(locality + 인접 disk 묶음 I/O).</li>
+    <li><b>Clustering/Grouping</b>: dirty 페이지 write-back을 여러 개 묶어 한 번에. disk는 1개나 10개나 1회 I/O 시간 비슷 → 묶을수록 효율↑.</li>
+  </ul>
+</section>
+
+<!-- ============ 7. Thrashing ============ -->
+<section id="thrash">
+  <h2><span class="ic">⑦</span> Thrashing & Working Set</h2>
+  <div class="box def"><span class="bl"></span><b>Working set</b> = 한 프로세스가 현재 동작에 필요한 페이지 집합. working set이 메모리에 있으면 paging 없이 진행.</div>
+  <div class="box def"><span class="bl"></span><b>Thrashing</b> = degree of multiprogramming을 너무 높여 <b>프로세스들의 working set 합 &gt; 물리 메모리</b>가 되면, 서로의 working set을 계속 쫓아내며 <b>paging in/out만 반복</b> → CPU utilization 급락.</div>
+  <figure>
+  <svg viewBox="0 0 560 240" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <line x1="60" y1="200" x2="520" y2="200" stroke="#46505f"/><line x1="60" y1="200" x2="60" y2="30" stroke="#46505f"/>
+    <text x="290" y="230" text-anchor="middle" fill="#46505f">degree of multiprogramming →</text>
+    <text x="28" y="115" text-anchor="middle" fill="#46505f" transform="rotate(-90 28 115)">CPU utilization</text>
+    <path d="M60,190 C150,90 230,55 300,50" fill="none" stroke="#2f9e44" stroke-width="2.5"/>
+    <path d="M300,50 C330,48 350,70 380,140 C400,180 440,195 510,198" fill="none" stroke="#e03131" stroke-width="2.5"/>
+    <line x1="300" y1="40" x2="300" y2="205" stroke="#94a3b8" stroke-dasharray="4 4"/>
+    <text x="300" y="32" text-anchor="middle" font-size="11" fill="#e03131" font-weight="700">thrashing 시작</text>
+    <text x="160" y="80" font-size="11" fill="#2b8a3e">정상: 더 띄울수록 util↑</text>
+    <text x="395" y="120" font-size="11" fill="#e03131">working set 합 &gt; RAM</text>
+    <text x="400" y="175" font-size="11" fill="#e03131">paging만 함 → util 급락</text>
+  </svg>
+  <figcaption><b>그림 10-6.</b> 적정 수준까진 multiprogramming이 CPU util을 올리지만, working set 합이 RAM을 넘으면 thrashing.</figcaption>
+  </figure>
+  <div class="box tip"><span class="bl"></span><b>해결책 2가지:</b> ① 프로세스 일부 <b>강제 종료</b>(현대 OS 채택) ② <b>메모리 증설</b>. (+ 컨테이너 등 프로세스별 메모리 quota로 예방)</div>
+</section>
+
+<!-- ============ PA3 연결 ============ -->
+<section id="pa3">
+  <h2><span class="ic">🧩</span> PA3(xv6 Virtual Memory)와의 연결</h2>
+  <p>PA3는 이 챕터를 코드로 구현한다 — <b>demand paging</b>(lazy heap/stack alloc + page fault로 실제 할당), <b>FIFO page swap</b>(메모리 부족 시 FIFO victim을 swap space로), <b>swap space</b>(섹터 단위 slot + bitmap). 본 챕터의 <em>page fault·page replacement·anonymous page swap·swap space</em>가 그대로 출제 포인트가 된다.</p>
+  <p>→ 코드 레벨 정리: <a href="pa3_vm.html"><b>xv6 PA3 정리본 보기 »</b></a></p>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[계산·빈출]</b> reference string + frame 수 → FIFO/LRU/OPT의 fault 수. 표를 직접 채워라. OPT=가장 먼 미래, FIFO=올라온 순, LRU=접근 순.</li>
+    <li><b>[O/X]</b> Belady's anomaly는 <b>FIFO만</b>(LRU/OPT 등 stack 알고리즘은 없음).</li>
+    <li><b>[O/X]</b> Clock: R=1→clear&전진, <b>R=0→victim</b>. "R=1을 evict" 진술은 X.</li>
+    <li><b>[매칭]</b> drop vs swap: code=drop / heap·stack(anonymous)=swap필수 / file 수정본=FS write back / kernel·page table·kernel stack=swap 안 함.</li>
+    <li><b>[O/X]</b> swap-in = page fault(demand paging). 최대 주소공간 = PM frame + swap frame.</li>
+    <li><b>[서술]</b> watermark 2개(+min 3개) 이유, lazy vs proactive, kswapd 역할.</li>
+    <li><b>[계산/서술]</b> AMAT 공식과 "miss가 지배" 논리, thrashing 정의·원인(working set)·해결책 2개.</li>
+    <li><b>꼭 외울 수:</b> disk는 메모리보다 10⁵~10⁶배 느림. 예제 string fault: OPT 7 / RANDOM 8 / FIFO 9 / LRU 10 (frame 3).</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">정의 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">demand paging에서 <b>swap-in(page-in) operation은 page fault 메커니즘으로 구현</b>된다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-yes">O</span> 맞다.</div>
+      <div class="expl"><div class="step"><b>왜</b> present/valid bit=0인 페이지 접근 → page fault → OS가 disk에서 페이지를 메모리로 가져옴(swap-in). 이것이 demand paging(major page fault).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">drop vs swap</span><span class="qpts">±4</span></div>
+    <div class="qbody">메모리가 부족할 때, <b>user code page와 user heap/stack page는 모두 swap space에 write(swap out)</b>해야 나중에 복구할 수 있다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> code page는 swap out이 아니라 <b>drop(discard)</b>으로 충분.</div>
+      <div class="expl"><div class="step"><b>code page</b>: 원본이 실행 파일(disk)에 이미 있으므로 그냥 버리고 필요 시 다시 읽음 = drop.</div><div class="step"><b>heap/stack(anonymous)</b>: backing 파일 없음 → 반드시 swap out. 둘의 처리가 다르므로 "모두 swap out"은 거짓.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">Clock</span><span class="qpts">±4</span></div>
+    <div class="qbody">Clock 알고리즘은 victim을 찾을 때, clock hand가 가리키는 페이지의 <b>reference bit가 1이면 그 페이지를 즉시 evict</b>한다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> R=1이면 <b>0으로 clear하고 전진</b>(second chance). <b>R=0인 페이지가 victim</b>.</div>
+      <div class="expl"><div class="step"><b>왜</b> R=1은 "최근 접근됨" 신호 → 한 번 더 기회. 한 바퀴 돌아도 여전히 R=0이면 그때 evict.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">anomaly</span><span class="qpts">±4</span></div>
+    <div class="qbody">교체 정책이 <b>LRU</b>일 때, page frame 수를 늘리면 page fault 수가 늘어나는 <b>Belady's anomaly</b>가 발생할 수 있다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> Belady's anomaly는 <b>FIFO</b>의 문제. LRU는 <b>stack 알고리즘</b>이라 frame↑ 시 fault가 늘지 않는다(stack property).</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 1</span><span class="qtype">페이지 교체</span><span class="qpts">+12</span></div>
+    <div class="qbody">reference string <code>1 2 3 4 1 2 5 1 2 3 4 5</code>, frame <b>3개</b>. (a) FIFO (b) LRU (c) OPT 각각의 <b>page fault 수</b>는? (d) 이 중 가장 적은 것과, FIFO·LRU 중 더 적은 것은?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) FIFO = <b>9</b> · (b) LRU = <b>10</b> · (c) OPT = <b>7</b> · (d) 최소 = OPT(7), FIFO·LRU 중엔 <b>FIFO(9) &lt; LRU(10)</b></div>
+      <div class="expl">
+        <div class="step"><b>OPT</b> M M M M H H M H H M M H = 7. (4 들어올 때 미래 최장은 3→evict 3; 5 들어올 때 4 evict; …)</div>
+        <div class="step"><b>FIFO</b> M M M M M M M H H M M H = 9. (들어온 순서대로 1→2→… evict)</div>
+        <div class="step"><b>LRU</b> M M M M M M M H H M M M = 10. (마지막 접근 시점 기준 evict)</div>
+        <div class="step"><b>함정(d)</b> 보통 LRU가 낫다고 알지만, <b>이 짧은 string에선 FIFO가 더 적다</b>. "LRU가 항상 fault가 적다"는 거짓. LRU의 진짜 강점은 locality 워크로드와 Belady's anomaly 부재.</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 2</span><span class="qtype">Belady</span><span class="qpts">+6</span></div>
+    <div class="qbody">같은 string <code>1 2 3 4 1 2 5 1 2 3 4 5</code>를 <b>FIFO</b>로, frame 3개와 4개일 때 fault 수를 비교하라. 무슨 현상인가?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>frame 3 = <b>9</b>, frame 4 = <b>10</b> → 메모리를 늘렸는데 fault 증가 = <b>Belady's anomaly</b>.</div>
+      <div class="expl"><div class="step"><b>4 frame FIFO</b>: M M M M H H M M M M M M = 10. (5 이후 1,2가 막 evict된 직후라 연쇄 miss)</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 3</span><span class="qtype">AMAT</span><span class="qpts">+6</span></div>
+    <div class="qbody">T_M = 100 ns, T_D(disk) = 10 ms. hit rate가 (a) 99% (b) 99.9%일 때 AMAT는? 시사점은?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) ≈ <b>100,099 ns(≈100 µs)</b> · (b) ≈ <b>10,099.9 ns(≈10 µs)</b></div>
+      <div class="expl"><div class="step"><b>계산</b> AMAT=P_hit·T_M+P_miss·T_D. 10ms=10⁷ns. (a)=0.99·100+0.01·10⁷=99+100,000. (b)=0.999·100+0.001·10⁷=99.9+10,000.</div><div class="step"><b>시사점</b> hit 0.9%p 차이로 AMAT 10배 → <b>miss(=page fault) 최소화가 핵심</b>. T_D가 지배.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 1</span><span class="qtype">watermark</span><span class="qpts">+5</span></div>
+    <div class="qbody">free page 관리에 <b>high/low watermark 두 개</b>를 두는 이유를 설명하라. 리눅스의 세 번째 watermark(min)는 무엇을 위한 것인가?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>경계 1개면 그 근처에서 kswapd가 켜졌다↔꺼졌다를 너무 자주 반복(불안정). 2개로 hysteresis(LW에서 켜고 HW까지 채우고 멈춤). <b>min watermark</b>: kswapd가 늦어 free가 더 떨어지면, fault 낸 allocating process가 <b>직접 swap out(lazy fault)</b>하는 비상선.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 2</span><span class="qtype">thrashing</span><span class="qpts">+5</span></div>
+    <div class="qbody"><b>Thrashing</b>을 working set 개념으로 정의하고, 왜 CPU utilization이 급락하는지, 해결책 2가지를 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>working set 합 &gt; 물리 메모리가 되면 서로의 working set을 계속 evict → 모든 프로세스가 page fault·disk I/O만 반복 → CPU는 I/O 대기만 하여 util 급락. 해결: ① 프로세스 강제 종료 ② 메모리 증설.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 3</span><span class="qtype">개념</span><span class="qpts">+4</span></div>
+    <div class="qbody">FIFO와 LRU의 victim 선택 기준 차이를 한 문장으로. 또 LRU를 정확히 구현하기 어려운 이유는?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>FIFO=메모리에 <b>올라온(load) 시점</b>이 가장 오래된 것, LRU=가장 오래전 <b>접근(access)</b>한 것. LRU는 매 접근마다 순서 갱신(list 조작=추가 메모리 쓰기)이나 victim 탐색 시 전체 scan 같은 overhead가 커서 → 근사인 <b>Clock</b>을 사용.</div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="index.html"><span class="nl">처음</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="11_threads.html"><span class="nl">다음</span><span class="nt">11. Threads & Concurrency →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 10. Swapping & 페이지 교체 · 강의 보정 전사 + 슬라이드 종합</div>
+
+</div></body></html>

@@ -1,0 +1,742 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>13. Semaphores & Condition Variables | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-sem"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 13</span>
+  <h1>Semaphores & Condition Variables</h1>
+  <div class="sub">spinlock으로는 부족하다 — 이벤트를 기다리는(wait-for-event) 동기화를 위한 higher-level primitive</div>
+  <div class="chips"><span>P/V·wait/signal</span><span>binary vs counting</span><span>bounded buffer</span><span>readers-writers</span><span>dining philosophers</span><span>CV·mutex</span><span>Mesa vs Hoare</span><span>while vs if</span><span>thread join</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#types">동기화 2종류</a>
+  <a href="#sem">Semaphore</a>
+  <a href="#kind">binary·counting</a>
+  <a href="#bb">Bounded Buffer</a>
+  <a href="#rw">Readers-Writers</a>
+  <a href="#dp">Dining Philosophers</a>
+  <a href="#cv">Condition Variable</a>
+  <a href="#join">Thread Join</a>
+  <a href="#mesa">Mesa vs Hoare</a>
+  <a href="#cmp">Sema vs CV</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li>동기화는 2종류 — <b>① mutual exclusion</b>(critical section에 한 명만) + <b>② waiting for events</b>(다른 thread의 동작/조건을 기다림: producer/consumer, pipeline, deferred work). 이 챕터는 둘 다 지원하는 <b>higher-level primitive</b>를 배운다.</li>
+    <li><b>왜 higher-level?</b> spinlock·interrupt disable은 <b>짧은 CS에만</b> 유효 — 길면 CPU cycle 낭비/비효율. 길게 기다릴 땐 <b>block(sleep)</b>되어야 하고, 조건이 만족될 때까지 기다릴 수 있어야 한다.</li>
+    <li><b>Semaphore</b>(Dijkstra, 1968, THE OS) = integer <b>value</b> + 대기 <b>Q</b> + 두 연산. <b>wait=P=down=sem_wait</b>(value--, &lt;0이면 block), <b>signal=V=up=sem_post</b>(value++, ≤0이면 waiter 하나 wakeup). value 자체는 <b>spinlock</b>으로 보호(wait/signal은 atomic해야 함).</li>
+    <li><b>binary semaphore(init=1) ≈ mutex</b> / <b>counting semaphore(init=N)</b> = N개 resource. bounded buffer는 mutex 1 + empty(N) + full(0) <b>세마포어 3개</b>로 완성.</li>
+    <li><b>CV</b> = 명시적 wait queue. <b>반드시 mutex와 함께.</b> wait(cv,&m)은 호출 시 mutex held → <b>내부에서 mutex release하고 sleep → 깨어나면 mutex 재획득 후 return</b>(atomic). signal=하나 깨움, broadcast=전부. <b>CV는 history(state)가 없다 → 기다리는 자 없으면 signal은 사라진다.</b></li>
+    <li><b>Mesa semantics</b>(Pthreads/요즘): signal은 ready queue에 올릴 뿐 → 깨어난 시점에 조건이 다시 깨질 수 있음 → <b>반드시 while로 재검사(if 금지!)</b>. <b>Hoare</b>: signal 즉시 양보 → 조건 보장(실무 미사용).</li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① <b>while vs if</b> O/X·서술(Mesa에서 왜 while?) ② <b>P/V·wait/signal 동의어</b> 매칭, value 추적(±) ③ bounded buffer 코드의 단계적 오류(mutex만→deadlock/serialize→sema 3개) ④ <b>CV가 mutex 없이 쓰면 생기는 race</b>·wait의 release-reacquire ⑤ <b>dining philosophers</b> deadlock 4조건/해법(한 명만 순서 바꾸기) ⑥ readers-writers 코드 추적(누가 어디서 block?) ⑦ thread join 3단계(signal 유실→done→mutex) ⑧ Mesa vs Hoare / sema vs mutex+CV 비교.</p>
+</div>
+
+<!-- ============ 1. 동기화 2종류 ============ -->
+<section id="types">
+  <h2><span class="ic">①</span> 동기화의 두 타입 & higher-level synchronization</h2>
+  <div class="sec-lead">앞 챕터의 lock(상호배제)만이 동기화가 아니다. "남이 끝낼 때까지 기다리는" 형태가 또 있다.</div>
+
+  <div class="grid2">
+    <div class="box def"><span class="bl"></span><b>① Mutual exclusion</b><br>한 번에 한 thread만 critical section 안. (lock·binary semaphore·mutex)</div>
+    <div class="box def"><span class="bl"></span><b>② Waiting for events</b><br>한 thread가 <b>다른 thread가 어떤 일을 끝낼 때까지</b> 기다렸다가 이어받음. 실행 타이밍을 제어.</div>
+  </div>
+  <div class="box ex"><span class="bl"></span>"event를 기다리는" 동기화의 예: <b>producer/consumer</b>(다수 생산자가 만든 데이터를 다수 소비자가 소비), <b>pipeline</b>(producer/consumer가 쭉 이어진 conveyor belt), <b>deferred work</b>(background thread로 인터럽트 처리 등 비핵심 작업을 CPU idle 시점으로 미룸).</div>
+
+  <div class="box prof"><span class="bl"></span>"앞 thread가 끝나야 내가 시작해야 하는데, 끝나기 전에 내가 시작해버리면 올바른 연산을 못 한다. 그럴 때 적용하는 게 두 번째 타입의 동기화다."</div>
+
+  <h3>왜 spinlock·interrupt disable로는 부족한가</h3>
+  <div class="box key"><span class="bl"></span>spinlock과 interrupt disable은 <b>"짧고 단순한 critical section"에만</b> 유용하다.
+    <ul>
+      <li><b>interrupt disable</b>이 너무 길어지면 시스템이 비효율.</li>
+      <li><b>spinlock</b>은 spinning(busy waiting)으로 기다리므로, 기다림이 길면 <b>CPU cycle을 낭비</b>.</li>
+    </ul>
+    그래서 기다림이 길 땐 thread를 <b>sleep(block)</b>시켜 그 CPU cycle을 남에게 양보하고, 또 <b>어떤 조건/이벤트가 만족될 때까지</b> block할 수 있어야 한다 → 이것이 <b>higher-level synchronization</b>.</div>
+  <div class="box note"><span class="bl"></span>이 챕터에서 배우는 higher-level primitive: <b>Semaphore</b>(simple하지만 powerful · 프로그래밍이 어려움) / <b>Mutex + Condition Variable</b>(Pthreads에서 사용).</div>
+</section>
+
+<!-- ============ 2. Semaphore ============ -->
+<section id="sem">
+  <h2><span class="ic">②</span> Semaphore — 정의·연산·구현</h2>
+  <div class="sec-lead">integer 한 개와 대기 Q를 가진 object. wait/signal 두 연산으로만 조작한다.</div>
+
+  <div class="box def"><span class="bl"></span><b>Semaphore</b> = lock보다 high-level인 synchronization primitive(<b>Dijkstra, 1968, THE OS</b>). <b>busy waiting을 쓰지 않는다.</b> 내부에 integer <b>value(state)</b>를 가지며, 이 값은 <b>프로그래머가 직접 접근할 수 없고</b> 오직 두 연산을 통해서만 바뀐다. 그 변화가 동작(통과/block)을 결정.</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>연산</th><th>동의어</th><th>동작</th></tr>
+    <tr><td><b>wait()</b></td><td><b>P()</b>(네덜란드어 test) · <b>down()</b> · <b>sem_wait()</b></td><td>value를 <b>먼저 1 감소</b> → value &lt; 0 이면 <b>Q에 넣고 block</b>(value≥0 될 때까지). 감소 후에도 ≥0이면 그냥 통과(return).</td></tr>
+    <tr><td><b>signal()</b></td><td><b>V()</b>(네덜란드어 increment) · <b>up()</b> · <b>sem_post()</b></td><td>value를 <b>1 증가</b> → value ≤ 0 이면(=Q에 누군가 기다림) <b>waiter 하나를 wakeup</b>.</td></tr>
+  </table></div>
+  <div class="box prof"><span class="bl"></span>"P, V는 Dijkstra가 쓰던 operation 이름(네덜란드어 유래). 옛날엔 한 글자로 불렀다. 요즘은 wait/signal, down/up, sem_wait/sem_post 등 동의어가 여럿이다." → <b>시험 매칭 단골: wait=P=down=sem_wait, signal=V=up=sem_post.</b></div>
+
+  <figure>
+  <svg viewBox="0 0 720 280" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <text x="180" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#28409b">wait(S) = P = down</text>
+    <text x="540" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#b5510a">signal(S) = V = up</text>
+    <!-- wait box -->
+    <rect x="30" y="36" width="300" height="210" rx="8" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.6"/>
+    <g font-family="monospace" font-size="13" fill="#1f2733">
+      <text x="50" y="68">void wait(semaphore *S) {</text>
+      <text x="68" y="92">S->value--;</text>
+      <text x="68" y="120" fill="#c92a2a">if (S->value &lt; 0) {</text>
+      <text x="86" y="144">add this proc to S->Q;</text>
+      <text x="86" y="168" fill="#c92a2a">block();</text>
+      <text x="68" y="192">}</text>
+      <text x="50" y="216">}</text>
+    </g>
+    <text x="50" y="238" font-size="11" fill="#46505f">감소 후 &lt;0 이면 Q에서 sleep</text>
+    <!-- signal box -->
+    <rect x="390" y="36" width="300" height="210" rx="8" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/>
+    <g font-family="monospace" font-size="13" fill="#1f2733">
+      <text x="410" y="68">void signal(semaphore *S) {</text>
+      <text x="428" y="92">S->value++;</text>
+      <text x="428" y="120" fill="#2b8a3e">if (S->value &lt;= 0) {</text>
+      <text x="446" y="144">remove proc P from S->Q;</text>
+      <text x="446" y="168" fill="#2b8a3e">wakeup(P);</text>
+      <text x="428" y="192">}</text>
+      <text x="410" y="216">}</text>
+    </g>
+    <text x="410" y="238" font-size="11" fill="#46505f">증가 후 ≤0 이면 = Q에 waiter 존재 → 깨움</text>
+  </svg>
+  <figcaption><b>그림 13-1.</b> Semaphore 구조 = <code>int value</code> + <code>process *Q</code>. <b>wait/signal 자체가 critical section</b> → value의 race를 막으려 내부에서 <b>spinlock</b>으로 atomic하게 실행해야 한다("HOW?? — must be executed atomically").</figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span>"value에 대한 mutual exclusion이 여전히 필요하다. 여러 thread가 동시에 value를 이상하게 바꿀 수 있으니, wait/signal 내부에 <b>spinlock</b>을 쓴다. spinlock은 비효율적이지만 CS가 짧을 땐 유용 → 보통 <b>high-level primitive를 구현하는 도구</b>로 쓴다."</div>
+
+  <h3>단선 철길 비유 — value는 가용 resource 수 / 음수는 대기자 수</h3>
+  <div class="box ex"><span class="bl"></span>복선이어야 할 철길이 가운데 한 칸을 공유(단선). 진입할 때 <b>wait</b>, 나갈 때 <b>signal</b>. 초기 value=1(통과 가능한 기차 1대).
+    <ul>
+      <li>1번 기차 진입: wait → value <b>1→0</b>. 통과.</li>
+      <li>2번 기차 도착(반대편): wait → value <b>0→-1</b>. 음수 → Q에서 block.</li>
+      <li>5번 기차 또 도착: wait → value <b>-1→-2</b>. Q에서 block(2번 뒤에).</li>
+      <li>1번이 나가며 signal → value <b>-2→-1</b>, <b>먼저 기다린 2번</b>을 wakeup(FIFO Q).</li>
+    </ul>
+    <b>해석:</b> value ≥ 0 = 남은 resource 수, value &lt; 0 = <b>기다리는 thread의 수</b>(절댓값).</div>
+</section>
+
+<!-- ============ 3. binary vs counting ============ -->
+<section id="kind">
+  <h2><span class="ic">③</span> Semaphore의 종류 — binary vs counting</h2>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Binary semaphore</th><th>Counting semaphore</th></tr>
+    <tr><td>초기값</td><td><b>1</b></td><td><b>N</b>(0일 수도, N개일 수도)</td></tr>
+    <tr><td>의미</td><td>≈ <b>mutex</b> (resource 1개)</td><td>가용 unit이 N개인 resource</td></tr>
+    <tr><td>용도</td><td class="ok">mutual exclusion(CS에 한 명)</td><td class="ok">N개까지 동시 진입 허용</td></tr>
+    <tr><td>사용법</td><td><code>wait(&amp;S)</code> … CS … <code>signal(&amp;S)</code></td><td>가용 unit이 있으면 진입, 없으면 block</td></tr>
+  </table></div>
+
+  <div class="box key"><span class="bl"></span><b>binary semaphore = init 1.</b> CS 들어가기 전 <code>wait(&amp;S)</code>, 나올 때 <code>signal(&amp;S)</code> → 한 명만 진입, 나머지는 sleep. 변수명을 흔히 <code>mutex</code>로 쓴다.</div>
+  <div class="box key"><span class="bl"></span><b>counting semaphore = init N.</b> N = 통제하려는 resource의 개수. 철길이 가운데 2칸이면 init 2 → 딱 2대까지 진입. 그 이상은 block.</div>
+  <div class="box confuse"><span class="bl"></span><b>binary semaphore vs mutex 미묘한 차이:</b> 강의에선 binary semaphore를 "mutex처럼 쓰는 것"으로 설명. 엄밀히 mutex는 보통 <b>소유권(owner)</b> 개념이 있어 lock 건 thread만 unlock 가능하지만, semaphore는 아무 thread나 signal 가능. 시험 수준에선 <b>binary semaphore ≈ mutex(= lock)</b>로 이해하면 충분.</div>
+</section>
+
+<!-- ============ 4. Bounded Buffer ============ -->
+<section id="bb">
+  <h2><span class="ic">④</span> Bounded Buffer Problem — 단계적으로 고쳐가기 (★교수 강조)</h2>
+  <div class="sec-lead">다수 producer·consumer가 크기 N의 circular buffer를 공유. 잘못된 버전 → 올바른 버전까지 단계별로. <b>이 흐름이 그대로 시험에 나온다.</b></div>
+
+  <div class="box def"><span class="bl"></span><b>Bounded buffer</b> = slot 개수가 N으로 한정된 producer/consumer 버퍼. producer는 <code>in</code> 위치에 넣고 <code>in=(in+1)%N</code>, consumer는 <code>out</code> 위치에서 꺼내고 <code>out=(out+1)%N</code>. <code>count</code> = 현재 아이템 수.
+    <ul>
+      <li>버퍼가 <b>가득(count==N)</b> → producer는 비워질 때까지 <b>기다림</b>.</li>
+      <li>버퍼가 <b>비면(count==0)</b> → consumer는 채워질 때까지 <b>기다림</b>.</li>
+    </ul>
+    "기다림"이 곧 wait-for-event 동기화. producer/consumer는 각자 속도로 random하게 움직인다.</div>
+
+  <figure>
+  <svg viewBox="0 0 540 290" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <text x="270" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2733">Circular buffer (N=8) · 색칠=채워진 slot</text>
+    <!-- 8 slots circle -->
+    <g text-anchor="middle">
+      <circle cx="270" cy="150" r="95" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+      <rect x="252" y="40" width="36" height="28" rx="4" fill="#e8f8ec" stroke="#2f9e44"/><text x="270" y="59">0</text>
+      <rect x="330" y="64" width="36" height="28" rx="4" fill="#e8f8ec" stroke="#2f9e44"/><text x="348" y="83">1</text>
+      <rect x="360" y="136" width="36" height="28" rx="4" fill="#e8f8ec" stroke="#2f9e44"/><text x="378" y="155">2</text>
+      <rect x="330" y="208" width="36" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="348" y="227">3</text>
+      <rect x="252" y="232" width="36" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="270" y="251">4</text>
+      <rect x="174" y="208" width="36" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="192" y="227">5</text>
+      <rect x="144" y="136" width="36" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="162" y="155">6</text>
+      <rect x="174" y="64" width="36" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="192" y="83">7</text>
+    </g>
+    <text x="270" y="146" text-anchor="middle" font-size="12" fill="#46505f">count=3</text>
+    <!-- out at slot0, in at slot3 -->
+    <text x="270" y="34" text-anchor="middle" font-size="11.5" font-weight="700" fill="#1971c2">out ↑ (consumer 꺼냄)</text>
+    <text x="348" y="252" text-anchor="middle" font-size="11.5" font-weight="700" fill="#e8590c">in (producer 넣음)</text>
+  </svg>
+  <figcaption><b>그림 13-2.</b> <code>out</code>에서 소비, <code>in</code>에 생산. 둘 다 modulo N으로 순환. <b>single producer + single consumer + circular queue는 lock-free 가능</b>(in/out 업데이트 순서만 지키면 됨)이지만, <b>다수 producer/consumer면 동기화 필요</b>.</figcaption>
+  </figure>
+
+  <h3>(2) 동기화 없음 — 두 가지 문제</h3>
+  <figure>
+  <svg viewBox="0 0 720 200" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="13">
+    <rect x="20" y="20" width="330" height="160" rx="6" fill="#fdecec" stroke="#e03131" stroke-width="1.4"/>
+    <text x="40" y="46" font-weight="700" fill="#c92a2a">produce(data) {</text>
+    <text x="56" y="72" fill="#c92a2a">while (count==N);  // busy wait</text>
+    <text x="56" y="96">buffer[in] = data;</text>
+    <text x="56" y="120">in = (in+1) % N;</text>
+    <text x="56" y="144">count++;</text>
+    <text x="40" y="170" font-weight="700" fill="#c92a2a">}</text>
+    <rect x="370" y="20" width="330" height="160" rx="6" fill="#fdecec" stroke="#e03131" stroke-width="1.4"/>
+    <text x="390" y="46" font-weight="700" fill="#c92a2a">consume(data) {</text>
+    <text x="406" y="72" fill="#c92a2a">while (count==0);  // busy wait</text>
+    <text x="406" y="96">data = buffer[out];</text>
+    <text x="406" y="120">out = (out+1) % N;</text>
+    <text x="406" y="144">count--;</text>
+    <text x="390" y="170" font-weight="700" fill="#c92a2a">}</text>
+  </svg>
+  <figcaption><b>그림 13-3.</b> Bounded Buffer (2) "No synchronization".</figcaption>
+  </figure>
+  <div class="box trap"><span class="bl"></span><b>두 가지 문제</b>(학생들이 지적한 정답):
+    <ul>
+      <li><b>① race condition</b>: <code>count</code>, <code>in</code>, <code>out</code>, buffer를 여러 thread가 동시에 read-modify-write → 값이 꼬임.</li>
+      <li><b>② busy waiting</b>: <code>while(count==N)</code>/<code>while(count==0)</code>로 spin → CPU cycle 낭비.</li>
+    </ul></div>
+
+  <h3>(3) mutex(lock)만 → <span style="color:#c92a2a">deadlock!</span></h3>
+  <div class="box trap"><span class="bl"></span>race를 막으려 전체를 <code>acquire(&amp;mutex)</code> … <code>release(&amp;mutex)</code>로 감쌌더니 <b>더 큰 문제</b>: producer가 mutex를 잡은 채 <code>while(count==N)</code>에서 busy wait로 돌면, consumer가 들어와 <code>count</code>를 줄여주려 해도 <b>mutex에서 막혀(block)</b> 못 들어온다. → 아무도 진행 못 함(<b>progress 없음 = 사실상 deadlock</b>). consumer가 lock 잡고 <code>count==0</code>에서 도는 반대 상황도 동일.</div>
+
+  <h3>(3-1) mutex를 semaphore(binary)로 바꿔도 = (3)과 동일</h3>
+  <div class="box trap"><span class="bl"></span>전체를 <code>wait(&amp;mutex)</code> … <code>signal(&amp;mutex)</code>(init 1, binary semaphore)로 바꿔도 <b>(3)과 동작이 똑같다</b>. mutex냐 semaphore냐 차이일 뿐, lock을 잡은 채 while로 도는 구조라서 같은 deadlock.</div>
+  <div class="box prof"><span class="bl"></span>"producer/consumer가 거의 같은 속도로 가면 count가 N이나 0이 안 돼서 deadlock은 안 날 수도 있다. 그래도 문제가 있다 — <b>전체를 critical section화해서 thread 실행이 전부 serialize</b>된다(같이 실행하는 일이 없음). 즉 동작은 해도 <b>concurrency가 0</b>이라 성능이 나쁘다."</div>
+
+  <h3>(4) 정답 — semaphore 3개 (mutex 1 / empty N / full 0)</h3>
+  <figure>
+  <svg viewBox="0 0 720 245" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="13">
+    <text x="360" y="20" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="13" font-weight="700" fill="#28409b">Semaphore mutex=1;  empty=N;  full=0;</text>
+    <rect x="20" y="32" width="330" height="200" rx="6" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.4"/>
+    <text x="40" y="58" font-weight="700" fill="#2b8a3e">produce(data) {</text>
+    <text x="56" y="84" fill="#1971c2">wait(&amp;empty);   // 빈칸 1개 점유</text>
+    <text x="56" y="108" fill="#7048e8">wait(&amp;mutex);   // CS 진입</text>
+    <text x="56" y="132">buffer[in] = data;</text>
+    <text x="56" y="156">in = (in+1) % N;</text>
+    <text x="56" y="180" fill="#7048e8">signal(&amp;mutex);</text>
+    <text x="56" y="204" fill="#e8590c">signal(&amp;full);  // 아이템 1개 알림</text>
+    <text x="40" y="228" font-weight="700" fill="#2b8a3e">}</text>
+    <rect x="370" y="32" width="330" height="200" rx="6" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.4"/>
+    <text x="390" y="58" font-weight="700" fill="#28409b">consume(data) {</text>
+    <text x="406" y="84" fill="#e8590c">wait(&amp;full);    // 아이템 1개 점유</text>
+    <text x="406" y="108" fill="#7048e8">wait(&amp;mutex);   // CS 진입</text>
+    <text x="406" y="132">data = buffer[out];</text>
+    <text x="406" y="156">out = (out+1) % N;</text>
+    <text x="406" y="180" fill="#7048e8">signal(&amp;mutex);</text>
+    <text x="406" y="204" fill="#1971c2">signal(&amp;empty); // 빈칸 1개 알림</text>
+    <text x="390" y="228" font-weight="700" fill="#28409b">}</text>
+  </svg>
+  <figcaption><b>그림 13-4.</b> Bounded Buffer (4). <b>단 6줄 추가로 완성.</b> producer는 <code>empty</code>에 wait / <code>full</code>에 signal, consumer는 <code>full</code>에 wait / <code>empty</code>에 signal (교차!).</figcaption>
+  </figure>
+  <div class="box key"><span class="bl"></span><b>세 semaphore의 역할:</b>
+    <ul>
+      <li><b>mutex(binary, init 1)</b>: <code>in/out/buffer</code> 접근의 mutual exclusion. <b>가장 안쪽</b>에 짧게.</li>
+      <li><b>empty(counting, init N)</b>: <b>빈 slot 수</b>를 resource로(producer용). producer는 생산 = 빈칸 하나 소비 → <code>wait(&amp;empty)</code>. empty==0이면 가득 → block. consumer가 소비하면 빈칸 생김 → <code>signal(&amp;empty)</code>로 깨움.</li>
+      <li><b>full(counting, init 0)</b>: <b>채워진 아이템 수</b>를 resource로(consumer용). consumer는 <code>wait(&amp;full)</code>. full==0이면 빈 버퍼 → block. producer가 생산하면 <code>signal(&amp;full)</code>로 "소비할 아이템 있다" 알림.</li>
+    </ul></div>
+  <div class="box prof"><span class="bl"></span>"semaphore 초기값을 어떻게 정하고, wait/signal을 <b>어느 thread가 언제</b> 호출하느냐에 따라 이렇게 다른 위치(empty는 producer가 wait·consumer가 signal)에 둘 수 있다 — 이게 wait-event 동기화를 만드는 방법이다."</div>
+  <div class="box trap"><span class="bl"></span><b>순서 함정:</b> <code>wait(&amp;empty)</code>(또는 full)를 <b>반드시 <code>wait(&amp;mutex)</code>보다 먼저</b>. 만약 mutex를 먼저 잡고 empty에서 block되면 → (3)처럼 lock 잡은 채 잠들어 <b>deadlock</b>. 즉 "counting → mutex" 순서가 핵심. signal은 안→밖(mutex 먼저, 그 다음 full/empty).</div>
+</section>
+
+<!-- ============ 5. Readers-Writers ============ -->
+<section id="rw">
+  <h2><span class="ic">⑤</span> Readers-Writers Problem</h2>
+  <div class="sec-lead">read만 하는 reader는 동시에 여럿 허용, write하는 writer는 혼자만. 단순 lock보다 동기화를 "완화"해 concurrency를 얻는다.</div>
+
+  <div class="box def"><span class="bl"></span>shared object를 여러 thread가 공유. <b>reader</b>=읽기만, <b>writer</b>=수정. 목표:
+    <ul>
+      <li><b>reader만</b> 있을 때 → <b>여러 명 동시 접근 허용</b>(read끼리는 race 없음).</li>
+      <li><b>writer</b>가 있으면 → <b>writer 혼자만</b>(다른 reader/writer 전부 대기).</li>
+    </ul></div>
+  <div class="box prof"><span class="bl"></span>"단순 lock은 reader라도 한 명만 들어간다. 하지만 read만 하면 race가 없으니, reader만 있을 때는 동시에 접근하게 해주자 = concurrency 이점." reader/writer 사이엔 mutual exclusion 필요(예: AVL/red-black tree를 writer가 rotate 중일 때 reader가 보면 안 됨).</div>
+
+  <figure>
+  <svg viewBox="0 0 720 290" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="12.5">
+    <text x="360" y="18" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="13" font-weight="700" fill="#28409b">int readcount=0;  Semaphore mutex=1, rw=1;</text>
+    <!-- Writer -->
+    <rect x="20" y="30" width="200" height="150" rx="6" fill="#fff4e0" stroke="#f08c00" stroke-width="1.4"/>
+    <text x="38" y="56" font-weight="700" fill="#b5510a">Writer() {</text>
+    <text x="54" y="82" fill="#7048e8">wait(&amp;rw);</text>
+    <text x="54" y="108">  Write</text>
+    <text x="54" y="134" fill="#7048e8">signal(&amp;rw);</text>
+    <text x="38" y="160" font-weight="700" fill="#b5510a">}</text>
+    <!-- Reader -->
+    <rect x="240" y="30" width="460" height="250" rx="6" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.4"/>
+    <text x="258" y="56" font-weight="700" fill="#2b8a3e">Reader() {</text>
+    <text x="274" y="82" fill="#7048e8">wait(&amp;mutex);</text>
+    <text x="274" y="106">readcount++;</text>
+    <text x="274" y="130" fill="#c92a2a">if (readcount==1) wait(&amp;rw);  // 첫 reader가 rw 잠금</text>
+    <text x="274" y="154" fill="#7048e8">signal(&amp;mutex);</text>
+    <text x="274" y="178">  ... Read ...</text>
+    <text x="274" y="202" fill="#7048e8">wait(&amp;mutex);</text>
+    <text x="274" y="226">readcount--;</text>
+    <text x="274" y="250" fill="#c92a2a">if (readcount==0) signal(&amp;rw);  // 마지막 reader가 rw 풂</text>
+    <text x="258" y="274" font-weight="700" fill="#2b8a3e">}</text>
+  </svg>
+  <figcaption><b>그림 13-5.</b> Readers-Writers. <code>readcount</code>=현재 reading 중인 reader 수, <code>mutex</code>=readcount 보호, <code>rw</code>=read/write 배타.</figcaption>
+  </figure>
+
+  <div class="box key"><span class="bl"></span><b>핵심 동작:</b>
+    <ul>
+      <li><b>첫 번째 reader</b>(readcount가 0→1)만 <code>wait(&amp;rw)</code>로 rw를 hold → writer를 막는다. writer가 있으면 여기서 block.</li>
+      <li><b>2,3,...번째 reader</b>는 rw를 안 건드리고 mutex만으로 readcount만 ++ → <b>동시에 read 진행</b>.</li>
+      <li><b>마지막 reader</b>(readcount가 0이 됨)만 <code>signal(&amp;rw)</code> → 그제서야 writer 진입 가능.</li>
+      <li>writer는 <code>rw</code> 하나로 writer-writer / writer-reader 배타를 모두 해결(init 1).</li>
+    </ul></div>
+  <div class="box prof"><span class="bl"></span>"writer가 CS에 있을 때 — <b>첫 reader는 <code>wait(&amp;rw)</code>에서 block, 2·3번째 reader는 <code>mutex</code>에서 block</b>. writer가 나가며 signal(&amp;rw)하면 첫 reader가 깨어나 들어가고(mutex 보유), 이어서 mutex가 풀리며 2·3번째도 readcount++하고 줄줄이 들어간다(fall through)." → <b>"누가 어디서 block?" 추적이 시험 단골.</b></div>
+  <div class="box note"><span class="bl"></span>writer가 나갈 때 reader·writer가 둘 다 기다리면 <b>누가 먼저인지는 scheduler에 달림</b>. (이 단순 구현은 writer starvation 가능 — 슬라이드 (3)은 reading으로 넘김.)</div>
+</section>
+
+<!-- ============ 6. Dining Philosophers ============ -->
+<section id="dp">
+  <h2><span class="ic">⑥</span> Dining Philosophers — deadlock과 그 해결 (★교수 강조)</h2>
+  <div class="sec-lead">Dijkstra(1965)의 고전. 5명이 원탁, 포크 5개를 인접한 둘이 공유. think → 양쪽 포크 집기 → eat → 내려놓기 반복. 포크는 한 번에 하나씩.</div>
+
+  <figure>
+  <svg viewBox="0 0 420 330" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <circle cx="210" cy="165" r="70" fill="#fff7ed" stroke="#f59e0b" stroke-width="2"/>
+    <text x="210" y="170" text-anchor="middle" font-size="12" fill="#b5510a">spaghetti</text>
+    <!-- philosophers P0..P4 at angles -->
+    <g text-anchor="middle">
+      <circle cx="210" cy="40" r="24" fill="#eaf0ff" stroke="#3a5bd9"/><text x="210" y="45" font-weight="700">P0</text>
+      <circle cx="335" cy="130" r="24" fill="#eaf0ff" stroke="#3a5bd9"/><text x="335" y="135" font-weight="700">P1</text>
+      <circle cx="288" cy="280" r="24" fill="#eaf0ff" stroke="#3a5bd9"/><text x="288" y="285" font-weight="700">P2</text>
+      <circle cx="132" cy="280" r="24" fill="#eaf0ff" stroke="#3a5bd9"/><text x="132" y="285" font-weight="700">P3</text>
+      <circle cx="85" cy="130" r="24" fill="#fdecec" stroke="#e03131"/><text x="85" y="135" font-weight="700">P4</text>
+    </g>
+    <!-- forks between -->
+    <g stroke="#e8590c" stroke-width="3">
+      <line x1="262" y1="68" x2="296" y2="96"/>
+      <line x1="320" y1="178" x2="300" y2="232"/>
+      <line x1="240" y1="290" x2="180" y2="290"/>
+      <line x1="120" y1="232" x2="100" y2="178"/>
+      <line x1="124" y1="96" x2="158" y2="68"/>
+    </g>
+    <text x="278" y="76" font-size="10.5" fill="#e8590c">f0</text>
+    <text x="322" y="210" font-size="10.5" fill="#e8590c">f1</text>
+    <text x="210" y="305" font-size="10.5" fill="#e8590c">f2</text>
+    <text x="96" y="210" font-size="10.5" fill="#e8590c">f3</text>
+    <text x="132" y="76" font-size="10.5" fill="#e8590c">f4</text>
+  </svg>
+  <figcaption><b>그림 13-6.</b> 포크 fᵢ는 인접한 두 철학자만 공유 → <b>shared resource는 5개지만 "모두가 공유"가 아니다.</b> P4(빨강)가 deadlock-free 해법에서 순서를 뒤집는 철학자.</figcaption>
+  </figure>
+
+  <h3>(1) 틀린 첫 시도 — counting semaphore 하나(init 5)</h3>
+  <div class="box trap"><span class="bl"></span><b>치명적 오류:</b> <code>fork</code>를 init 5인 counting semaphore <b>하나</b>로 두면, "포크 5개가 한 더미에 모여 있다"는 모델 → <b>틀림</b>. 실제 5개의 포크는 <b>각각 인접한 두 철학자만</b> 공유한다. counting semaphore 하나로는 "어느 포크가 누구와 공유되는지"를 표현 못 함.</div>
+  <div class="box prof"><span class="bl"></span>"중요한 포인트: shared resource가 5개 있어도 <b>그 5개를 모든 thread가 다 공유하는 게 아니다</b>. 누가 정확히 무엇을 공유하는지가 핵심." (학생이 지적한 "포크 하나만 남으면 두 번째 down에서 막힘"보다 더 치명적인 문제.)</div>
+
+  <h3>(2) 포크별 binary semaphore (forks[N], 각 init 1)</h3>
+  <figure>
+  <svg viewBox="0 0 720 175" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="13">
+    <text x="20" y="22" font-family="-apple-system,sans-serif" font-weight="700" fill="#28409b">Semaphore forks[N];  // 각 init 1   L(i)=i   R(i)=(i+1)%N</text>
+    <rect x="20" y="34" width="340" height="120" rx="6" fill="#fff4e0" stroke="#f08c00" stroke-width="1.4"/>
+    <text x="38" y="60" font-weight="700" fill="#b5510a">pickup(i) {</text>
+    <text x="54" y="86" fill="#c92a2a">wait(&amp;forks[L(i)]);  // 왼쪽 먼저</text>
+    <text x="54" y="112" fill="#c92a2a">wait(&amp;forks[R(i)]);  // 오른쪽</text>
+    <text x="38" y="138" font-weight="700" fill="#b5510a">}</text>
+    <rect x="380" y="34" width="320" height="120" rx="6" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.4"/>
+    <text x="398" y="60" font-weight="700" fill="#2b8a3e">putdown(i) {</text>
+    <text x="414" y="86">signal(&amp;forks[L(i)]);</text>
+    <text x="414" y="112">signal(&amp;forks[R(i)]);</text>
+    <text x="398" y="138" font-weight="700" fill="#2b8a3e">}</text>
+  </svg>
+  <figcaption><b>그림 13-7.</b> (2)는 5개 포크를 제대로 모델링했지만 — 모두 "왼쪽 먼저"라서 <b>deadlock 위험</b>.</figcaption>
+  </figure>
+  <div class="box trap"><span class="bl"></span><b>Deadlock!</b> 운 나쁘게 <b>5명이 동시에 배고파 모두 왼쪽 포크를 집으면</b>, 각자 오른쪽 포크에서 두 번째 <code>wait</code>에 전부 block → 아무도 못 먹음. 이것이 <b>circular wait(순환 의존)</b>. (평소엔 배고픈 사람이 적어 잘 안 나지만 가능.)</div>
+
+  <h3>(3) Deadlock-free 해법 — 한 명만 순서를 뒤집기</h3>
+  <figure>
+  <svg viewBox="0 0 720 200" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="13">
+    <rect x="20" y="20" width="680" height="165" rx="6" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.4"/>
+    <text x="38" y="46" font-weight="700" fill="#28409b">pickup(i) {</text>
+    <text x="54" y="72" fill="#c92a2a">if (i == (N-1)) {              // 단 한 명(P_{N-1})만</text>
+    <text x="70" y="96">wait(&amp;forks[R(i)]);          // 오른쪽 먼저!</text>
+    <text x="70" y="120">wait(&amp;forks[L(i)]);</text>
+    <text x="54" y="144">} else {                       // 나머지는 왼쪽 먼저</text>
+    <text x="70" y="168">wait(&amp;forks[L(i)]); wait(&amp;forks[R(i)]);</text>
+    <text x="430" y="168">}</text>
+    <text x="38" y="192" font-weight="700" fill="#28409b">}</text>
+  </svg>
+  <figcaption><b>그림 13-8.</b> deadlock-free: P₀~P₃은 왼쪽 먼저, <b>P₄(=N-1)만 오른쪽 먼저</b> → circular wait의 고리를 끊음.</figcaption>
+  </figure>
+  <div class="box key"><span class="bl"></span><b>왜 풀리나:</b> 모두 같은 방향(왼쪽 먼저)으로 집으면 의존성이 원(circular dependency)을 그려 deadlock. <b>한 명만 반대 순서</b>로 집으면 그 고리가 깨진다. 한 곳에서 두 철학자가 같은 포크를 두고 경쟁하게 되어, 한 명은 반드시 두 포크를 다 얻어 먹고 내려놓는다 → 연쇄적으로 풀림.</div>
+  <div class="box prof"><span class="bl"></span>"실제 멀티스레드 프로그래밍에서 resource 획득 순서가 <b>circular dependency</b>를 만들면 언제든 deadlock에 빠진다. 그 고리를 끊는 방법 중 하나가 <b>한 명의 획득 순서만 바꾸는</b> 것." (14번 강의 = concurrency bugs에서 더 자세히. = 다음 챕터.)</div>
+</section>
+
+<!-- ============ 7. Condition Variable ============ -->
+<section id="cv">
+  <h2><span class="ic">⑦</span> Condition Variable — 정의·연산·mutex와 함께 쓰는 이유</h2>
+  <div class="sec-lead">semaphore는 global 변수라 버그가 잘 난다. 현대는 wait-for-event를 CV로 처리한다.</div>
+
+  <div class="box trap"><span class="bl"></span><b>Semaphore의 단점(Cons):</b>
+    <ul>
+      <li>본질적으로 <b>shared global 변수</b> → 아무 데서나 접근 가능(나쁜 SW engineering).</li>
+      <li>semaphore와 <b>그것이 통제하는 데이터 사이에 연결고리가 없음</b>.</li>
+      <li>사용 통제·올바른 사용 보장이 없음 → 이름을 잘못 쓰거나, resource를 정수로 표현하기 어려운 경우 등 → <b>프로그래밍이 어렵고 버그에 취약</b>.</li>
+    </ul>
+    <b>Pros:</b> 하나의 primitive로 mutual exclusion(CS)과 coordination(scheduling)을 모두 표현.</div>
+
+  <div class="box def"><span class="bl"></span><b>Condition Variable(CV)</b> = event를 기다리기 위한 <b>명시적 wait queue</b>. 어떤 실행 상태(조건)가 충족 안 되면 thread가 스스로 그 큐에 들어가 sleep. <b>반드시 mutex와 함께</b> 쓴다.</div>
+
+  <h3>CV 연산 3가지</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>연산</th><th>동작</th></tr>
+    <tr><td><b>wait(cond_t *cv, mutex_t *mutex)</b></td><td>호출 시 <b>mutex가 held여야 함</b> → 호출자를 sleep시키고 <b>mutex를 release</b>(atomic) → 깨어나면 <b>mutex를 다시 reacquire한 뒤 return</b>.</td></tr>
+    <tr><td><b>signal(cond_t *cv)</b></td><td>cv에서 기다리는 thread가 있으면 <b>하나</b>를 깨움. <b class="no">CV는 history(state)가 없다 → 기다리는 자가 없으면 signal은 그냥 사라진다(lost).</b></td></tr>
+    <tr><td><b>broadcast(cond_t *cv)</b></td><td>기다리는 <b>모든</b> thread를 깨움. 없으면 아무것도 안 하고 return.</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>★ CV vs Semaphore 결정적 차이:</b> semaphore의 signal은 <b>value를 증가</b>(상태가 누적)시키지만, CV의 signal은 <b>기다리는 자가 없으면 증발</b>한다. CV는 내부에 카운터/state가 없다. → 그래서 CV에는 <b>별도 condition 변수(상태)</b>가 항상 필요(예: <code>done</code>, <code>count</code>).</div>
+
+  <h3>왜 mutex와 함께 써야 하나</h3>
+  <div class="box key"><span class="bl"></span>CV로 동기화하려는 <b>이벤트의 조건이 바뀌는 상황</b>과, 그 조건을 보고 <b>wait/signal을 호출하는 상황</b>을 <b>하나의 critical section으로 묶어야(serialize)</b> 올바르게 동작한다. 그래서 mutex가 함께 쓰인다. lock 잡고 wait, lock 잡고 signal, 끝나면 unlock.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 170" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="13">
+    <text x="20" y="20" font-family="-apple-system,sans-serif" font-weight="700" fill="#28409b">Pthreads 기본형</text>
+    <rect x="20" y="30" width="330" height="120" rx="6" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.4"/>
+    <text x="38" y="56" font-weight="700">wait_example() {</text>
+    <text x="54" y="82" fill="#7048e8">pthread_mutex_lock(&amp;m);</text>
+    <text x="54" y="108" fill="#c92a2a">pthread_cond_wait(&amp;c, &amp;m);</text>
+    <text x="54" y="134" fill="#7048e8">pthread_mutex_unlock(&amp;m);</text>
+    <text x="38" y="160" font-weight="700">}</text>
+    <rect x="370" y="30" width="330" height="120" rx="6" fill="#fff4e0" stroke="#f08c00" stroke-width="1.4"/>
+    <text x="388" y="56" font-weight="700">signal_example() {</text>
+    <text x="404" y="82" fill="#7048e8">pthread_mutex_lock(&amp;m);</text>
+    <text x="404" y="108" fill="#2b8a3e">pthread_cond_signal(&amp;c);</text>
+    <text x="404" y="134" fill="#7048e8">pthread_mutex_unlock(&amp;m);</text>
+    <text x="388" y="160" font-weight="700">}</text>
+  </svg>
+  <figcaption><b>그림 13-9.</b> wait/signal 모두 같은 mutex 안에서 호출.</figcaption>
+  </figure>
+
+  <h3>★ wait()의 release-then-reacquire (가장 헷갈리는 포인트)</h3>
+  <div class="box confuse"><span class="bl"></span><b>의문:</b> "mutex를 잡은 채 wait로 잠들면, 그 thread가 mutex를 hold하고 잠들어버린다. 그럼 signal 측 thread는 <code>mutex_lock</code>에서 막혀 영원히 못 깨우는 것 아닌가?"</div>
+  <figure>
+  <svg viewBox="0 0 720 230" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <!-- timeline of wait() internal -->
+    <text x="20" y="22" font-weight="700" fill="#28409b">cond_wait(&amp;c,&amp;m) 내부 (호출 thread 관점)</text>
+    <rect x="30" y="36" width="150" height="40" rx="6" fill="#e8f8ec" stroke="#2f9e44"/><text x="105" y="61" text-anchor="middle">① mutex held (진입)</text>
+    <rect x="200" y="36" width="160" height="40" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="280" y="61" text-anchor="middle">② mutex RELEASE</text>
+    <rect x="380" y="36" width="120" height="40" rx="6" fill="#f1ecfe" stroke="#7048e8"/><text x="440" y="61" text-anchor="middle">③ sleep (Q)</text>
+    <rect x="520" y="36" width="180" height="40" rx="6" fill="#fdecec" stroke="#e03131"/><text x="610" y="55" text-anchor="middle">④ signal 받고 wakeup</text>
+    <line x1="180" y1="56" x2="200" y2="56" stroke="#94a3b8" marker-end="url(#cvar)"/>
+    <line x1="360" y1="56" x2="380" y2="56" stroke="#94a3b8" marker-end="url(#cvar)"/>
+    <line x1="500" y1="56" x2="520" y2="56" stroke="#94a3b8" marker-end="url(#cvar)"/>
+    <defs><marker id="cvar" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#94a3b8"/></marker></defs>
+    <rect x="200" y="110" width="300" height="44" rx="6" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.6"/>
+    <text x="350" y="137" text-anchor="middle" font-weight="700" fill="#2b8a3e">⑤ mutex REACQUIRE (성공해야 return)</text>
+    <line x1="610" y1="76" x2="430" y2="108" stroke="#94a3b8" stroke-dasharray="3 3" marker-end="url(#cvar)"/>
+    <text x="30" y="186" font-size="12" fill="#46505f">② release 덕분에 signal 측 thread가 mutex_lock에 성공 → signal 호출 가능.</text>
+    <text x="30" y="206" font-size="12" fill="#46505f">⑤ reacquire 덕분에 깨어난 thread가 CS 안에서 안전하게 진행하고, 마지막 unlock도 정상.</text>
+  </svg>
+  <figcaption><b>그림 13-10.</b> <code>cond_wait</code>는 <b>release → sleep → (wakeup) → reacquire</b>를 atomic하게 수행. 그래서 mutex를 잡은 채 wait해도 deadlock이 안 난다.</figcaption>
+  </figure>
+  <div class="box prof"><span class="bl"></span>"wait 함수 내부에서 argument로 받은 mutex를 <b>release하고 sleep</b>시킨다 → 그래서 signal 측이 lock을 얻을 수 있다. 그리고 깨어나면 <b>mutex를 다시 lock</b>하고, <b>획득에 성공해야 wait가 return</b>한다. 직관적으론 'hold한 채 block되니 문제 아닌가' 싶지만, 실제로는 release-reacquire로 되어 있다."</div>
+</section>
+
+<!-- ============ 8. Thread Join ============ -->
+<section id="join">
+  <h2><span class="ic">⑧</span> CV로 Thread Join 구현 — 3단계 (★PA4 연결)</h2>
+  <div class="sec-lead">join한 thread는 대상 thread가 exit할 때까지 block. CV로 만들며 버그를 단계적으로 고친다.</div>
+
+  <div class="box def"><span class="bl"></span><b>thread_join</b> = 한 thread가 다른 thread가 끝날 때까지 기다렸다 합류(fork-wait의 thread판). main이 child를 만들고 join으로 대기 → child가 exit하면 main이 깨어나 진행.</div>
+
+  <h3>(1) 첫 시도 — <span style="color:#c92a2a">signal 유실 버그</span></h3>
+  <figure>
+  <svg viewBox="0 0 720 165" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="13">
+    <rect x="20" y="20" width="330" height="130" rx="6" fill="#fdecec" stroke="#e03131" stroke-width="1.4"/>
+    <text x="38" y="46" font-weight="700" fill="#c92a2a">thread_exit() {</text>
+    <text x="54" y="72">mutex_lock(&amp;m);</text>
+    <text x="54" y="98" fill="#2b8a3e">cond_signal(&amp;c);</text>
+    <text x="54" y="124">mutex_unlock(&amp;m);</text>
+    <text x="38" y="146" font-weight="700" fill="#c92a2a">}</text>
+    <rect x="370" y="20" width="330" height="130" rx="6" fill="#fdecec" stroke="#e03131" stroke-width="1.4"/>
+    <text x="388" y="46" font-weight="700" fill="#c92a2a">thread_join() {</text>
+    <text x="404" y="72">mutex_lock(&amp;m);</text>
+    <text x="404" y="98" fill="#c92a2a">cond_wait(&amp;c, &amp;m);</text>
+    <text x="404" y="124">mutex_unlock(&amp;m);</text>
+    <text x="388" y="146" font-weight="700" fill="#c92a2a">}</text>
+  </svg>
+  <figcaption><b>그림 13-11.</b> Joining (1). join이 먼저면 OK지만 <b>exit이 먼저면 버그</b>.</figcaption>
+  </figure>
+  <div class="box trap"><span class="bl"></span><b>맹점:</b> child가 <b>먼저 exit</b>하면 <code>cond_signal</code>이 먼저 호출되는데, 그 시점 cv에 <b>아무도 기다리지 않으니 signal이 증발</b>(CV는 history 없음!). 이후 main이 join→<code>cond_wait</code>하면 <b>영원히 잠든다</b>. (join이 먼저면 문제 없음.)</div>
+
+  <h3>(2) 상태 변수 <code>done</code> 추가</h3>
+  <figure>
+  <svg viewBox="0 0 720 175" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="13">
+    <text x="20" y="18" font-family="-apple-system,sans-serif" font-weight="700" fill="#28409b">int done = 0;</text>
+    <rect x="20" y="28" width="330" height="120" rx="6" fill="#fff4e0" stroke="#f08c00" stroke-width="1.4"/>
+    <text x="38" y="54" font-weight="700" fill="#b5510a">thread_exit() {</text>
+    <text x="54" y="80" fill="#c92a2a">done = 1;</text>
+    <text x="54" y="106" fill="#2b8a3e">cond_signal(&amp;c);</text>
+    <text x="38" y="132" font-weight="700" fill="#b5510a">}</text>
+    <text x="38" y="166" font-family="-apple-system,sans-serif" font-size="11" fill="#c92a2a">⚠ 여기 mutex가 빠졌다 → (3)에서 race</text>
+    <rect x="370" y="28" width="330" height="120" rx="6" fill="#fff4e0" stroke="#f08c00" stroke-width="1.4"/>
+    <text x="388" y="54" font-weight="700" fill="#b5510a">thread_join() {</text>
+    <text x="404" y="80">mutex_lock(&amp;m);</text>
+    <text x="404" y="106" fill="#c92a2a">if (done==0) cond_wait(&amp;c,&amp;m);</text>
+    <text x="404" y="132">mutex_unlock(&amp;m);</text>
+    <text x="388" y="158" font-weight="700" fill="#b5510a">}</text>
+  </svg>
+  <figcaption><b>그림 13-12.</b> Joining (2). <code>done</code>으로 "이미 끝났는지"를 기록 → exit이 먼저 와도 join이 wait에 안 빠짐.</figcaption>
+  </figure>
+  <div class="box key"><span class="bl"></span><b>핵심:</b> CV 자체는 조건을 담지 못하므로 <b>별도 상태(done)가 항상 필요</b>. exit이 먼저면 done=1 → join은 <code>if(done==0)</code>이 거짓이라 wait를 건너뜀 → 영구 대기 없음.</div>
+
+  <h3>(3) 정답 — signal할 때도 <span style="color:#2b8a3e">항상 mutex hold</span></h3>
+  <div class="box trap"><span class="bl"></span><b>(2)에서 exit 쪽 mutex를 빼면 race:</b> thread_join이 <code>done==0</code>을 읽고 <b>아직 cond_wait에 들어가기 직전</b> 찰나에, thread_exit이 끼어들어 <code>done=1; signal</code>을 해버리면 → 그 signal은 (아직 wait 전이라) <b>유실</b>되고, 직후 join이 wait로 들어가 <b>영원히 잠듦</b>. = (1)과 같은 병이 재발.</div>
+  <div class="box key"><span class="bl"></span><b>해결:</b> exit의 <code>done=1; cond_signal</code>도 <b>mutex_lock/unlock으로 감싼다</b>. 그러면 "done 테스트+wait"(join)와 "done 세팅+signal"(exit)이 <b>같은 critical section으로 serialize</b> → 끼어들기 불가. <span class="prof" style="display:inline">"조건 상태를 세팅하고 wait/signal하는 것이 다 하나의 CS여야 한다."</span></div>
+  <div class="box note"><span class="bl"></span>이 thread join이 바로 <b>PA4(xv6 threads) 과제</b>에서 구현하는 것. → <a href="pa4_threads.html"><b>xv6 PA4 정리본 보기 »</b></a></div>
+</section>
+
+<!-- ============ 9. Mesa vs Hoare / while vs if ============ -->
+<section id="mesa">
+  <h2><span class="ic">⑨</span> Mesa vs Hoare semantics — 왜 while이어야 하나 (★최중요)</h2>
+  <div class="sec-lead">signal을 받은 thread가 "언제, 어떤 조건에서" 깨어나는지의 차이. 이것이 while vs if를 결정한다.</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Mesa semantics (Pthreads·요즘)</th><th>Hoare semantics (역사적·monitor)</th></tr>
+    <tr><td>signal의 동작</td><td>waiter를 <b>ready queue에 올릴 뿐</b>, signaler는 CS 안에서 <b>계속 실행</b></td><td>signal 즉시 <b>signaler를 block</b>하고 waiter로 <b>즉시 context switch</b></td></tr>
+    <tr><td>깨어난 시점 조건</td><td class="no">조건이 <b>다시 거짓일 수 있음</b>(깨어나기까지 남이 끼어듦). signal은 "뭔가 바뀌었다"는 <b>hint</b>일 뿐</td><td class="ok">기다리던 <b>조건이 반드시 참임을 보장</b></td></tr>
+    <tr><td>코드</td><td class="ok"><b>while로 재검사 필수</b></td><td>if로도 가능(조건 보장됨)</td></tr>
+    <tr><td>실무</td><td class="ok"><b>현대 표준</b>(Pthreads)</td><td class="no">구현·관리 복잡 → 사실상 미사용</td></tr>
+  </table></div>
+
+  <div class="box key"><span class="bl"></span><b>Mesa 한 줄 요약:</b> "signal로 깨워줬다 ≠ 내가 실행될 때도 조건이 참이다." 깨어난 thread가 <b>실제 schedule되기 전에</b> 다른 thread가 끼어들어 조건을 도로 깨뜨릴 수 있다. → <b>깨어난 뒤 조건을 다시 검사</b>해야 하고, 그래서 <code>if</code>가 아니라 <code>while</code>.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 235" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <text x="20" y="20" font-weight="700" fill="#28409b">Mesa: signal 후 누가 즉시 실행? → signaler 계속 진행 (waiter는 ready큐 대기)</text>
+    <!-- timeline lanes -->
+    <text x="20" y="58" font-weight="700" fill="#e8590c">Consumer(signaler)</text>
+    <text x="20" y="120" font-weight="700" fill="#2b8a3e">Producer A(waiter)</text>
+    <text x="20" y="182" font-weight="700" fill="#c92a2a">Producer B(끼어듦)</text>
+    <line x1="200" y1="40" x2="700" y2="40" stroke="#e2e8f0"/>
+    <rect x="210" y="44" width="120" height="26" rx="4" fill="#fff4e0" stroke="#f08c00"/><text x="270" y="62" text-anchor="middle">count-- ; signal</text>
+    <text x="345" y="62" font-size="11" fill="#46505f">→ 계속 실행, CS 보유</text>
+    <rect x="210" y="106" width="150" height="26" rx="4" fill="#e8f8ec" stroke="#2f9e44"/><text x="285" y="124" text-anchor="middle">wait에서 깨움(ready큐)</text>
+    <text x="370" y="124" font-size="11" fill="#2b8a3e">아직 실행 안 됨…</text>
+    <rect x="430" y="168" width="200" height="26" rx="4" fill="#fdecec" stroke="#e03131"/><text x="530" y="186" text-anchor="middle">먼저 schedule되어 빈칸 가져감</text>
+    <line x1="285" y1="132" x2="285" y2="206" stroke="#94a3b8" stroke-dasharray="3 3"/>
+    <rect x="430" y="206" width="260" height="22" rx="4" fill="#f1ecfe" stroke="#7048e8"/><text x="560" y="222" text-anchor="middle" font-size="11">A가 깨어나 보니 count==N 다시 참 → if였다면 오버런!</text>
+  </svg>
+  <figcaption><b>그림 13-13.</b> Mesa에서 A가 깨워져도 실제 실행 전에 B가 끼어들어 조건을 깨뜨릴 수 있다. <b>while로 재검사</b>하면 A는 다시 잠들어 안전.</figcaption>
+  </figure>
+
+  <h3>Bounded Buffer를 CV로 — while vs if</h3>
+  <figure>
+  <svg viewBox="0 0 720 215" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="12.5">
+    <text x="20" y="18" font-family="-apple-system,sans-serif" font-weight="700" fill="#28409b">mutex m;  cond_t notfull, notempty;  int count;</text>
+    <rect x="20" y="28" width="340" height="170" rx="6" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.4"/>
+    <text x="36" y="52" font-weight="700" fill="#2b8a3e">produce(data) {</text>
+    <text x="52" y="76">mutex_lock(&amp;m);</text>
+    <text x="52" y="100" fill="#c92a2a">while (count==N)</text>
+    <text x="68" y="122" fill="#c92a2a">cond_wait(&amp;notfull,&amp;m);</text>
+    <text x="52" y="146">buffer[in]=data; in=(in+1)%N; count++;</text>
+    <text x="52" y="170" fill="#e8590c">cond_signal(&amp;notempty);</text>
+    <text x="52" y="190">mutex_unlock(&amp;m); }</text>
+    <rect x="375" y="28" width="325" height="170" rx="6" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.4"/>
+    <text x="391" y="52" font-weight="700" fill="#28409b">consume(data) {</text>
+    <text x="407" y="76">mutex_lock(&amp;m);</text>
+    <text x="407" y="100" fill="#c92a2a">while (count==0)</text>
+    <text x="423" y="122" fill="#c92a2a">cond_wait(&amp;notempty,&amp;m);</text>
+    <text x="407" y="146">data=buffer[out]; out=(out+1)%N; count--;</text>
+    <text x="407" y="170" fill="#e8590c">cond_signal(&amp;notfull);</text>
+    <text x="407" y="190">mutex_unlock(&amp;m); }</text>
+  </svg>
+  <figcaption><b>그림 13-14.</b> CV판 bounded buffer. 조건 검사는 반드시 <b>while</b>.</figcaption>
+  </figure>
+  <div class="box trap"><span class="bl"></span><b>if를 쓰면?</b> producer A가 <code>notfull</code>에서 깨어나 아래로 내려갈 때 <b>count&lt;N이 보장 안 됨</b>(Mesa). 깨어나기 전 다른 producer B가 끼어들어 빈칸을 써버렸을 수 있다 → A가 가득 찬 버퍼에 덮어씀(buffer overrun). <b>while이면</b> 깨어나 다시 <code>count==N</code>을 검사 → 여전히 가득이면 다시 wait. <b>결론: 무조건 while.</b></div>
+  <div class="box prof"><span class="bl"></span>"잘 모르겠으면, while을 쓰는 게 정답이다. Hoare에서는 if도 되지만 Mesa(요즘)에서는 if면 깨졌을 때 조건이 거짓일 수 있다." (Hoare는 signal 즉시 양보라 중간에 못 끼어듦.)</div>
+
+  <h3>Broadcast & covering condition</h3>
+  <div class="box def"><span class="bl"></span><b>broadcast</b> = 기다리는 thread를 <b>전부</b> 깨움. <b>covering condition</b>: signaler가 "어느 thread를 깨워야 할지 모를 때" 쓴다.</div>
+  <div class="box ex"><span class="bl"></span><b>메모리 할당 예:</b> <code>allocate(size)</code>는 <code>while(bytesLeft&lt;size) cond_wait(&amp;c,&amp;m)</code>로 대기. <code>free</code>는 <code>bytesLeft+=size; cond_broadcast(&amp;c)</code>. 깨어난 각 thread가 <b>자기 요청 size가 충족되는지 다시 검사</b> → 되는 놈만 진행, 안 되는 놈은 다시 잠듦. signal(하나)로는 "충족되는 그 한 명"을 콕 집을 수 없어 broadcast가 필요.</div>
+  <div class="box note"><span class="bl"></span>이를 semaphore로 하려면? value를 1byte 단위로 두고 100byte 할당 시 wait를 100번, free 시 signal을 100번… <b>resource를 정수 상태에 정확히 매핑하기 어렵다</b> → 바로 semaphore의 단점. CV+broadcast가 이를 우아하게 해결.</div>
+</section>
+
+<!-- ============ 10. Sema vs Mutex+CV ============ -->
+<section id="cmp">
+  <h2><span class="ic">⑩</span> Semaphores vs Mutexes + CVs</h2>
+  <div class="box key"><span class="bl"></span>둘은 <b>expressive power(표현력)가 동일</b>하다. semaphore로 CV를 구현할 수도, mutex+CV로 semaphore를 구현할 수도 있다.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 215" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="13">
+    <text x="20" y="18" font-family="-apple-system,sans-serif" font-weight="700" fill="#28409b">mutex+CV로 semaphore 구현</text>
+    <rect x="20" y="28" width="340" height="170" rx="6" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.4"/>
+    <text x="36" y="54" font-weight="700" fill="#2b8a3e">sema_wait(s) {</text>
+    <text x="52" y="80">mutex_lock(&amp;m);</text>
+    <text x="52" y="104" fill="#c92a2a">while (s->v &lt;= 0)</text>
+    <text x="68" y="126" fill="#c92a2a">cond_wait(&amp;s->c, &amp;s->m);</text>
+    <text x="52" y="150">s->v--;</text>
+    <text x="52" y="174">mutex_unlock(&amp;m);</text>
+    <text x="36" y="194" font-weight="700" fill="#2b8a3e">}</text>
+    <rect x="375" y="28" width="325" height="170" rx="6" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.4"/>
+    <text x="391" y="54" font-weight="700" fill="#28409b">sema_signal(s) {</text>
+    <text x="407" y="80">mutex_lock(&amp;m);</text>
+    <text x="407" y="104">s->v++;</text>
+    <text x="407" y="128" fill="#e8590c">cond_signal(&amp;s->c);</text>
+    <text x="407" y="152">mutex_unlock(&amp;m);</text>
+    <text x="391" y="176" font-weight="700" fill="#28409b">}</text>
+    <text x="407" y="194" font-family="-apple-system,sans-serif" font-size="11" fill="#46505f">v로 history 보존 + while 재검사</text>
+  </svg>
+  <figcaption><b>그림 13-15.</b> CV엔 state가 없으니 <code>v</code>로 semaphore의 history를 흉내내고, Mesa이므로 <b>while</b>로 재검사.</figcaption>
+  </figure>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Semaphore</th><th>Mutex + CV</th></tr>
+    <tr><td>state(history)</td><td class="ok">있음(integer value 누적). signal이 안 사라짐</td><td class="no">CV엔 없음 → 별도 조건 변수 필요. signal은 waiter 없으면 유실</td></tr>
+    <tr><td>조건 표현</td><td class="no">resource를 정수에 매핑해야 함(어려움)</td><td class="ok">임의 조건을 while로 자유롭게 검사</td></tr>
+    <tr><td>SW 품질</td><td class="no">global 변수, 데이터와 연결 없음 → 버그 취약</td><td class="ok">mutex로 보호 영역이 명확</td></tr>
+    <tr><td>사용</td><td>고전·간결한 카운팅 문제</td><td class="ok">Pthreads 표준</td></tr>
+  </table></div>
+
+  <div class="box key"><span class="bl"></span><b>전체 동기화 도구 정리(Summary):</b> interrupt disable(single CPU·커널 전용) → spinlock(busy wait, atomic instruction) → semaphore(binary=mutex / counting) → mutex+CV(Pthreads). 갈수록 high-level.</div>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[동의어 매칭]</b> wait = P = down = sem_wait / signal = V = up = sem_post. P/V는 네덜란드어(test/increment) 유래.</li>
+    <li><b>[O/X·서술]</b> <b>Mesa면 while, if는 X.</b> 깨어난 뒤 조건이 다시 거짓일 수 있어 재검사 필수. Hoare는 signal 즉시 양보라 조건 보장(if 가능)이나 실무 미사용.</li>
+    <li><b>[O/X]</b> CV는 <b>history(state)가 없다</b> → 기다리는 자 없으면 signal 유실. semaphore의 signal은 value를 증가시켜 보존(차이!).</li>
+    <li><b>[O/X·서술]</b> <code>cond_wait</code>는 mutex를 <b>release하고 sleep, 깨어나면 reacquire</b>(atomic). 그래서 mutex 잡은 채 wait해도 deadlock 안 남. wait 호출 시 mutex는 held 상태여야 함.</li>
+    <li><b>[서술]</b> CV에 <b>mutex가 필요한 이유</b>: 조건 세팅 + wait/signal을 같은 CS로 serialize해야 race(특히 thread join (3)의 signal 유실)를 막음.</li>
+    <li><b>[코드추적]</b> bounded buffer (3)/(3-1) = mutex만 → lock 잡고 while → <b>deadlock/serialize</b>. (4) = empty(N)/full(0)/mutex(1). <b>counting wait를 mutex wait보다 먼저!</b></li>
+    <li><b>[코드추적]</b> readers-writers: <b>첫 reader만 rw에 wait, 2·3번째는 mutex에 block</b>; <b>마지막 reader만 signal(rw)</b>. "누가 어디서 막히나" 추적.</li>
+    <li><b>[O/X·서술]</b> dining philosophers: counting sema 1개=오모델링(X), 포크별 binary sema=올바르나 <b>모두 왼쪽 먼저 → circular wait deadlock</b>. 해법=<b>한 명만 순서 반대</b>.</li>
+    <li><b>[코드추적]</b> thread join 3단계: (1) signal 유실 → (2) done 추가 → (3) <b>signal도 mutex로 감싸 race 제거</b>.</li>
+    <li><b>[비교]</b> binary vs counting / semaphore vs mutex+CV(표현력 동일) / Mesa vs Hoare.</li>
+    <li><b>꼭 외울 것:</b> wait = value-- (후 &lt;0 block), signal = value++ (후 ≤0 wakeup). value&lt;0의 절댓값 = 대기 thread 수. broadcast = 전부 깨움(covering condition·메모리 할당).</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">while vs if</span><span class="qpts">±4</span></div>
+    <div class="qbody">Pthreads(Mesa semantics)에서 condition variable로 대기할 때, <code>if(조건) cond_wait(...)</code>처럼 <b>if로 한 번만 검사</b>해도 정확하게 동작한다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> <b>반드시 while로 재검사</b>해야 한다.</div>
+      <div class="expl"><div class="step"><b>왜</b> Mesa에서 signal은 waiter를 ready queue에 올릴 뿐 — 깨어난 thread가 실제 실행되기 전에 다른 thread가 끼어들어 조건을 도로 깨뜨릴 수 있다. if면 거짓 조건에서 진행해버린다(예: 가득 찬 버퍼에 overrun).</div><div class="step"><b>함정</b> Hoare semantics라면 if도 가능(signal 즉시 양보로 조건 보장)이지만 실무는 Mesa.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">CV history</span><span class="qpts">±4</span></div>
+    <div class="qbody">condition variable의 <code>signal()</code>은 기다리는 thread가 없어도 그 신호가 내부에 저장되어, 이후 <code>wait()</code>하는 thread가 즉시 깨어난다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> CV는 <b>history(state)가 없다</b>. 기다리는 자가 없으면 signal은 그냥 <b>사라진다(lost)</b>.</div>
+      <div class="expl"><div class="step"><b>대조</b> semaphore의 signal은 value를 증가시켜 상태를 보존한다(이후 wait가 그 값을 소비). CV는 그렇지 않아 별도 상태 변수(done/count 등)가 필요. 이 차이가 thread join (1)의 버그 원인.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">wait 내부</span><span class="qpts">±4</span></div>
+    <div class="qbody"><code>cond_wait(&amp;c, &amp;m)</code>를 호출한 thread는 <b>mutex를 hold한 채로</b> sleep하므로, 다른 thread는 그 mutex를 얻지 못해 signal을 보낼 수 없다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> wait는 내부에서 <b>mutex를 release하고 sleep</b>한다(깨어나면 reacquire).</div>
+      <div class="expl"><div class="step"><b>왜</b> release 덕분에 signal 측 thread가 <code>mutex_lock</code>에 성공해 깨울 수 있다. 깨어난 thread는 mutex를 다시 획득해야 비로소 wait가 return → CS 안에서 안전하게 진행. 그래서 deadlock이 안 난다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">동의어 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">semaphore에서 <b>P(), down(), sem_wait()</b>는 모두 같은 연산(value를 증가시키고 waiter를 깨우는 연산)을 가리킨다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> P/down/sem_wait는 <b>wait</b>(value <b>감소</b> 후 &lt;0이면 block). value를 증가시키고 깨우는 건 <b>signal = V = up = sem_post</b>이다(방향 바꿔치기 함정).</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 5</span><span class="qtype">dining phil.</span><span class="qpts">±4</span></div>
+    <div class="qbody">dining philosophers를 <b>초기값 5인 counting semaphore 하나</b>로 포크를 모델링하면, 5개의 포크가 인접한 두 철학자끼리만 공유된다는 사실을 정확히 표현할 수 있다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> counting semaphore 1개는 "포크 5개가 한 더미"로 보는 잘못된 모델. 각 포크는 <b>특정 인접 두 철학자만</b> 공유 → 포크별 <b>binary semaphore 5개(forks[N])</b>로 모델링해야 한다.</div>
+      <div class="expl"><div class="step"><b>포인트</b> shared resource가 5개라도 모든 thread가 다 공유하는 게 아니다(누가 무엇을 공유하는가가 핵심).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 6</span><span class="qtype">bounded buffer</span><span class="qpts">±4</span></div>
+    <div class="qbody">bounded buffer (4) 해법에서 producer는 <code>wait(&amp;mutex)</code>를 <code>wait(&amp;empty)</code>보다 <b>먼저</b> 호출해야 안전하다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 순서가 거꾸로다. <b><code>wait(&amp;empty)</code>(counting)를 먼저, <code>wait(&amp;mutex)</code>를 나중에</b>.</div>
+      <div class="expl"><div class="step"><b>왜</b> mutex를 먼저 잡고 empty에서 block되면, lock을 쥔 채 잠들어 consumer가 들어와 빈칸을 만들지도 못한다 → (3)과 같은 deadlock. 그래서 "counting → mutex" 순서. signal은 반대로 mutex 먼저, 그 다음 full/empty.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum code">코드추적 1</span><span class="qtype">semaphore value</span><span class="qpts">+8</span></div>
+    <div class="qbody">binary semaphore <code>S</code>(init <b>1</b>)에 대해 thread들이 순서대로 호출한다: <code>wait, wait, wait, signal, signal</code>. 각 호출 직후 <code>S.value</code>와, 그 시점에 block된 thread 수를 적어라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>value: <b>0, -1, -2, -1, 0</b> · block 수: <b>0, 1, 2, 1, 0</b></div>
+      <div class="expl">
+        <div class="step"><b>wait</b> 1→0 (통과, block 0)</div>
+        <div class="step"><b>wait</b> 0→-1 (&lt;0 → block, 대기 1)</div>
+        <div class="step"><b>wait</b> -1→-2 (block, 대기 2)</div>
+        <div class="step"><b>signal</b> -2→-1 (≤0 → waiter 1명 wakeup, 남은 대기 1)</div>
+        <div class="step"><b>signal</b> -1→0 (≤0 → 나머지 1명 wakeup, 대기 0)</div>
+        <div class="step"><b>규칙</b> value&lt;0의 절댓값 = 현재 block된 thread 수.</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum code">코드추적 2</span><span class="qtype">thread join</span><span class="qpts">+8</span></div>
+    <div class="qbody">아래 thread join 구현에서 <b>child가 main의 join보다 먼저 exit</b>하는 시나리오를 가정한다. 어떤 일이 생기며 근본 원인은?
+      <div class="code">// thread_exit: mutex_lock; cond_signal(&amp;c); mutex_unlock;
+// thread_join: mutex_lock; cond_wait(&amp;c,&amp;m); mutex_unlock;  (done 없음)</div></div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>main이 <b>영원히 block</b>(deadlock-like hang)된다.</div>
+      <div class="expl"><div class="step"><b>왜</b> child의 <code>cond_signal</code>이 먼저 호출될 때 cv에 기다리는 thread가 없다 → <b>CV는 history가 없어 signal 유실</b>. 이후 main이 <code>cond_wait</code>하면 깨워줄 신호가 이미 사라져 영영 잠든다.</div><div class="step"><b>고치기</b> ① 상태 <code>done</code>을 두어 <code>if(done==0) cond_wait</code>; exit은 <code>done=1; signal</code>. ② exit의 <code>done=1; signal</code>도 <b>mutex로 감싸</b> "테스트+wait"와 "세팅+signal"을 같은 CS로 serialize(끼어들기 race 제거).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum code">코드추적 3</span><span class="qtype">readers-writers</span><span class="qpts">+8</span></div>
+    <div class="qbody">readers-writers에서 <b>writer 1명이 critical section 안에서 write 중</b>이고, 이어서 reader R1, R2, R3가 순서대로 도착했다. (a) R1, R2, R3는 각각 어느 연산에서 block되는가? (b) writer가 <code>signal(&amp;rw)</code>하며 나가면 무슨 일이 일어나는가?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) R1은 <code>wait(&amp;rw)</code>에서, R2·R3는 <code>wait(&amp;mutex)</code>에서 block. (b) R1이 깨어나 rw를 hold하고 read 진입 → mutex 풀리며 R2·R3도 readcount++ 후 줄줄이 진입(동시 read).</div>
+      <div class="expl"><div class="step"><b>(a)</b> R1은 mutex를 잡고 readcount를 1로 만든 뒤 <code>if(readcount==1) wait(&amp;rw)</code>에서 writer 때문에 block(이때 mutex는 R1이 보유). R2·R3는 그 mutex를 못 얻어 <code>wait(&amp;mutex)</code>에서 block.</div><div class="step"><b>(b)</b> writer가 signal(rw) → R1 깨어나 진입, <code>signal(&amp;mutex)</code>로 mutex 해제 → R2·R3 fall through. 마지막에 나가는 reader(readcount==0)만 signal(rw)로 writer를 다시 들여보낸다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 1</span><span class="qtype">deadlock</span><span class="qpts">+6</span></div>
+    <div class="qbody">dining philosophers에서 포크별 binary semaphore(각 init 1)로 "모두 왼쪽 포크 먼저"라 짰을 때 deadlock이 나는 시나리오와, 코드 한 줄 수준의 해결책을 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>5명이 동시에 왼쪽 포크를 집으면 모두 두 번째 <code>wait</code>(오른쪽)에서 block → <b>circular wait deadlock</b>. 해결: <b>철학자 한 명(예: i==N-1)만 오른쪽 포크를 먼저</b> 집게 하여 순환 의존을 끊는다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 모두 같은 방향이면 의존성이 원을 이룬다. 한 명의 획득 순서만 바꾸면 그 고리가 깨져 적어도 한 명은 두 포크를 다 얻어 진행 → 연쇄적으로 해소.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 2</span><span class="qtype">Mesa vs Hoare</span><span class="qpts">+6</span></div>
+    <div class="qbody">Mesa semantics와 Hoare semantics의 signal 동작 차이를 쓰고, 그 차이가 코드 작성(while/if)에 어떤 영향을 주는지 설명하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><b>Mesa</b>: signal은 waiter를 ready queue에 올릴 뿐 signaler가 계속 실행 → 깨어난 시점 조건이 거짓일 수 있음 → <b>while로 재검사</b>. <b>Hoare</b>: signal 즉시 signaler를 block하고 waiter로 전환 → 조건 보장 → if 가능. 실무(Pthreads)는 Mesa이므로 <b>while 필수</b>.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 3</span><span class="qtype">broadcast</span><span class="qpts">+5</span></div>
+    <div class="qbody"><code>signal</code> 대신 <code>broadcast</code>를 써야 하는 상황(covering condition)을 메모리 할당 예로 설명하라. 왜 signal로는 부족한가?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><code>free</code>로 공간이 생겼을 때, 대기 중인 여러 allocate 중 <b>어느 thread의 요청 size가 충족되는지 signaler가 알 수 없다</b>. signal은 임의의 한 명만 깨우므로 그 한 명이 여전히 부족하면 진행 못 하고 충족 가능한 다른 thread는 계속 잠든다. <b>broadcast로 전부 깨워</b> 각자 <code>while</code>로 자기 조건을 재검사하게 한다(되는 놈만 진행, 안 되는 놈은 다시 wait).</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 4</span><span class="qtype">sema vs CV</span><span class="qpts">+5</span></div>
+    <div class="qbody">semaphore와 (mutex+CV)의 표현력 관계를 쓰고, semaphore의 단점 2가지를 들라. 또 CV가 semaphore와 달리 항상 별도 상태 변수를 두어야 하는 이유는?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>둘은 <b>expressive power가 동일</b>(서로 구현 가능). semaphore 단점: ① global 변수라 아무 데서나 접근 + 통제 데이터와 연결 없음 → 버그 취약, ② resource를 정수 state에 정확히 매핑하기 어려움. CV는 <b>내부 history(state)가 없어</b> signal이 유실될 수 있으므로, 조건을 담는 별도 상태 변수(done/count 등)가 항상 필요하다.</div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="12_locks.html"><span class="nl">이전</span><span class="nt">← 12. Locks</span></a>
+  <a href="index.html"><span class="nl">처음</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="14_concurrency_bugs.html"><span class="nl">다음</span><span class="nt">14. Concurrency Bugs →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 13. Semaphores & Condition Variables · 강의 보정 전사 + 슬라이드 종합</div>
+
+</div></body></html>

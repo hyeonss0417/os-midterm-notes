@@ -1,0 +1,296 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>00. 치트시트 (전 챕터 압축) | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-cheat"><div class="wrap">
+  <span class="kicker">CAS3101 · CHEAT SHEET</span>
+  <h1>기말 치트시트 — 전 챕터 압축</h1>
+  <div class="sub">시험 직전 5분 스캔용. 정의 1줄 · 공식 · 비교표 · 외울 숫자 · 함정만. 자세한 풀이는 각 챕터 정리본으로.</div>
+  <div class="chips"><span>page replacement</span><span>locks·atomic</span><span>sema·CV</span><span>deadlock</span><span>disk I/O</span><span>inode·VSFS</span><span>FFS</span><span>journaling</span><span>PA3·PA4</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#c10">10 교체</a>
+  <a href="#c11">11 thread</a>
+  <a href="#c12">12 lock</a>
+  <a href="#c13">13 sema/CV</a>
+  <a href="#c14">14 bug/dead</a>
+  <a href="#c15">15 disk</a>
+  <a href="#c17">17 FS</a>
+  <a href="#c18">18 VSFS</a>
+  <a href="#c19">19 FFS</a>
+  <a href="#c20">20 crash</a>
+  <a href="#pa">PA3·4</a>
+  <a href="#traps">⚠️ 함정</a>
+  <a href="#nums">🔢 숫자</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 이 페이지 쓰는 법</h2>
+  <ul>
+    <li>각 챕터 = 한 블록. <b>정의 1줄 → 공식 → 비교표 → 외울 숫자 → 함정</b> 순. 빨리 훑고 막히면 챕터 정리본으로.</li>
+    <li>계산 빈출 5개: <b>page fault 수 / AMAT / 디스크 총 seek / inode 최대 파일크기 / sema·CV 추적</b>.</li>
+    <li>맨 아래 <b>⚠️ 함정 모음</b>과 <b>🔢 꼭 외울 숫자</b> 박스가 마지막 점검용.</li>
+  </ul>
+</div>
+
+<!-- ================= 10 ================= -->
+<section id="c10">
+  <h2><span class="ic">10</span> Swapping & 페이지 교체</h2>
+  <div class="box def"><span class="bl"></span><b>정의 1줄</b> — Swapping=메모리를 disk의 cache로(안 쓰는 페이지 swap out, 필요시 swap in). <b>page fault</b>=swap-in(demand paging). <b>page replacement</b>=victim 골라 swap-out. 최대 주소공간 = <b>물리 frame + swap frame</b>.</div>
+  <div class="box key"><span class="bl"></span><b>교체정책 한 줄</b> — <b>OPT</b>: 가장 먼 미래에 쓸 페이지 evict(최적·구현불가, 비교기준). <b>FIFO</b>: 가장 먼저 <u>올라온</u> 페이지(Belady's anomaly!). <b>LRU</b>: 가장 오래전 <u>접근</u>한 페이지(stack 알고리즘→anomaly 없음). <b>Clock</b>: LRU 근사, reference bit로 second chance.</div>
+  <div class="box trap"><span class="bl"></span><b>Belady's anomaly</b> = frame을 늘렸는데 fault가 늘어남. <b>FIFO만</b> 발생(LRU/OPT 등 stack 알고리즘은 없음). <b>Clock 함정</b>: R=1→<b>clear하고 전진</b>(즉시 evict X), <b>R=0이 victim</b>.</div>
+  <div class="formula"><b>AMAT</b> = P_hit·T_M + P_miss·T_D   (T_D ≫ T_M, 10⁵~10⁶배)
+  ⇒ <b>miss(page fault) 최소화가 전부</b>. 예) T_M=100ns·T_D=10ms: hit 99%→≈100µs, 99.9%→≈10µs (0.9%p 차이로 10배)</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>예제 string <code>1 2 3 4 1 2 5 1 2 3 4 5</code> (frame 3)</th><th>fault</th></tr>
+    <tr><td>OPT</td><td class="ok"><b>7</b></td></tr>
+    <tr><td>RANDOM</td><td><b>8</b></td></tr>
+    <tr><td>FIFO</td><td><b>9</b></td></tr>
+    <tr><td>LRU</td><td class="no"><b>10</b></td></tr>
+  </table></div>
+  <div class="box note"><span class="bl"></span>이 짧은 string에선 FIFO(9)&lt;LRU(10) — "LRU가 항상 적다"는 거짓. LRU의 강점은 locality + anomaly 부재. FIFO 3frame=9 / 4frame=10 = Belady's anomaly.</div>
+  <h3>What to swap (drop vs swap) — 매칭 단골</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>페이지</th><th>처리</th><th>이유</th></tr>
+    <tr><td>kernel code/data·page table·kernel stack</td><td class="no">swap 안 함</td><td>항상 필요·작음·swap 코드 보호</td></tr>
+    <tr><td>user <b>code</b></td><td><b>drop</b>(discard)</td><td>원본이 실행파일(disk)에 있음→다시 read</td></tr>
+    <tr><td>user <b>data</b></td><td>수정X drop / 수정O swap</td><td>변경분만 보존</td></tr>
+    <tr><td>user <b>heap/stack</b> (anonymous)</td><td class="ok">반드시 <b>swap out</b></td><td>backing 파일 없음→drop 불가 (PA3 대상)</td></tr>
+    <tr><td>file page / page cache</td><td>수정O <b>FS write back</b></td><td>swap space 아님, 파일 영역으로</td></tr>
+  </table></div>
+  <div class="box tip"><span class="bl"></span><b>When</b>: lazy(free=0까지 두면 fault당 I/O 2번) vs <b>watermark</b>(kswapd가 Low WM↓→High WM까지 회수, 경계 2개=hysteresis, Linux는 min 3번째). <b>Thrashing</b>=working set 합&gt;RAM→paging만 반복→CPU util 급락. 해결: 프로세스 강제종료 / 메모리 증설.</div>
+</section>
+
+<!-- ================= 11 ================= -->
+<section id="c11">
+  <h2><span class="ic">11</span> Threads & Concurrency</h2>
+  <div class="box def"><span class="bl"></span><b>정의 1줄</b> — Process=컨테이너(자원). Thread=실행단위(스케줄링 단위). 한 process 안 여러 thread.</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>Thread 고유(private)</th><th>Thread 공유(shared)</th></tr>
+    <tr><td>TID · PC · SP · register · <b>Stack</b></td><td>Code · Data · <b>Heap</b> · PID · 주소공간 · open fd · cwd</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>함정</b>: <b>Stack은 thread별 고유, Heap은 공유</b>. (반대로 적힌 진술=X) Thread switch가 빠른 이유 = 같은 pgdir이라 <b>CR3 전환·TLB flush 불필요</b>(process switch는 TLB flush=비쌈).</div>
+  <div class="box key"><span class="bl"></span><b>구현</b> — 1:1(kernel-level, 대중적·멀티코어 OK) / N:1(user-level, OS가 모름, 10~100배 빠르나 한 thread block시 전체 block·멀티코어 불가) / M:N(거의 안 씀).</div>
+</section>
+
+<!-- ================= 12 ================= -->
+<section id="c12">
+  <h2><span class="ic">12</span> Locks & Atomic</h2>
+  <div class="box def"><span class="bl"></span><b>Race condition</b>=2+ thread가 shared resource를 <b>write 포함</b> 동시 접근→interleaving 따라 결과 비결정. (local/stack 변수는 race 없음.) <b>Lock 정확성</b> = Mutual Exclusion + Progress(deadlock-free) + Bounded Waiting(starvation-free).</div>
+  <div class="box trap"><span class="bl"></span><b>단순 flag spinlock 실패</b>: <code>while(held); held=1;</code> — check와 set 사이가 atomic 아님→둘 다 통과. <b>★3년 단골 함정★</b> TestAndSet C코드(3줄)는 "여러 줄이라 중간 끼임"이 아니라 <b>한 명령어·atomic</b>(거짓 진술 잡기).</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>atomic 명령</th><th>동작 (한 줄)</th><th>리턴</th></tr>
+    <tr><td><b>Test-And-Set</b> (xchg)</td><td>메모리를 new로 set</td><td>old 값</td></tr>
+    <tr><td><b>Compare-And-Swap</b> (cmpxchg)</td><td><b>expected와 같을 때만</b> new로 교체</td><td>old 값</td></tr>
+    <tr><td><b>LL/SC</b> (RISC pair)</td><td>LL 후 <b>그 사이 store 없을 때만</b> SC 성공</td><td>SC 1/0</td></tr>
+    <tr><td><b>Fetch-And-Add</b> (xadd)</td><td>메모리 += a (unique 번호 뽑기)</td><td>old 값</td></tr>
+  </table></div>
+  <div class="box key"><span class="bl"></span><b>Ticket lock</b>(fairness/bounded waiting): <code>my=FAA(&amp;ticket,1); while(turn!=my); … turn++</code>. FAA가 atomic이라 unique 번호 보장. 기본 spinlock은 ME는 되나 <b>fairness/bounded waiting X</b>.</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Spinlock</th><th>Mutex (block)</th></tr>
+    <tr><td>대기</td><td>busy-wait(spin)</td><td>sleep(CPU 양보)</td></tr>
+    <tr><td>유리</td><td>CS 매우 짧을 때</td><td>CS 길 때</td></tr>
+    <tr><td>비용</td><td>CPU cycle 낭비·holder preemption</td><td>context switch overhead</td></tr>
+  </table></div>
+  <div class="box note"><span class="bl"></span>interrupt off로 동기화 = <b>단일코어·커널 전용</b>, 멀티코어엔 불충분(다른 코어 영향 X). linked list: read+read 무사, <b>write 끼면 race</b>.</div>
+</section>
+
+<!-- ================= 13 ================= -->
+<section id="c13">
+  <h2><span class="ic">13</span> Semaphore & Condition Variable</h2>
+  <div class="box def"><span class="bl"></span><b>Semaphore</b> = int value + wait queue. <b>wait/P/down</b>: value--, &lt;0이면 block. <b>signal/V/up</b>: value++, ≤0이면 하나 wakeup. value≥0=남은 자원 수, |value&lt;0|=대기 thread 수. <b>Binary</b>(init=1≈mutex) / <b>Counting</b>(init=N, N개 동시).</div>
+  <div class="formula"><b>생산자-소비자(bounded buffer) = semaphore 3개</b>
+  mutex=1 (buffer/in/out 보호)   empty=N (빈 slot)   full=0 (아이템 수)
+  producer: wait(empty); wait(mutex); … put …; signal(mutex); signal(full);
+  consumer: wait(full);  wait(mutex); … get …; signal(mutex); signal(empty);
+  ★ counting(empty/full)을 mutex보다 <b>먼저</b> wait — 순서 바꾸면 deadlock ★</div>
+  <div class="box def"><span class="bl"></span><b>Condition Variable</b> — <code>wait(cv,m)</code>: mutex held 상태로 호출→내부에서 <b>unlock→sleep→(깨면)→relock</b>(atomic). <b>signal</b>: 1명 깨움. CV는 <b>history 없음</b>→기다리는 자 없으면 signal 유실(그래서 mutex와 함께).</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Mesa (Pthreads 표준)</th><th>Hoare</th></tr>
+    <tr><td>signal 후</td><td>ready queue에만 올림</td><td>즉시 양보(조건 보장)</td></tr>
+    <tr><td>조건 재검사</td><td class="ok"><b>while 필수</b></td><td>if 가능</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>함정</b>: ① CV는 <b>while</b>로 재검사(if X — spurious/Mesa). ② "wait/signal" 동의어 = P/V. ③ <b>식사 철학자</b>: 모두 같은 손 먼저 집으면 circular wait deadlock → <b>한 명만 반대 손 먼저</b>(또는 동시에 둘 다·홀짝)로 고리 끊음.</div>
+</section>
+
+<!-- ================= 14 ================= -->
+<section id="c14">
+  <h2><span class="ic">14</span> Concurrency Bugs & Deadlock</h2>
+  <div class="box key"><span class="bl"></span><b>버그 3종</b> — <b>Atomicity violation</b>(check+use가 분리, 해결=lock). <b>Order violation</b>(A→B 순서 의존 깨짐, 해결=condition variable). <b>Deadlock</b>(서로 기다림=circular dependency).</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>Deadlock 4조건 (모두 AND)</th><th>깨는 법(prevention)</th></tr>
+    <tr><td>① Mutual Exclusion (동시 1명)</td><td>CAS·lock-free</td></tr>
+    <tr><td>② Hold-and-wait (잡고 기다림)</td><td>한 번에 다 잡기(meta-lock)</td></tr>
+    <tr><td>③ No preemption (강제회수 X)</td><td>TryLock + goto retry</td></tr>
+    <tr><td>④ Circular wait (순환 대기)</td><td class="ok"><b>Lock Ordering</b>(total order)</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>최빈출 함정</b>: ① "하나만 성립해도 deadlock"→X(<b>4조건 AND</b>). ② "4조건 만족=항상 발생"→X(<b>필요조건≠충분조건</b>). ③ "Lock ordering이 hold-and-wait를 깬다"→X(<b>circular wait</b>를 깸). ④ RAG: cycle 없음=deadlock 없음(확실), cycle+single instance=deadlock, cycle+multi=불확실("cycle이면 항상"=X).</div>
+  <div class="box note"><span class="bl"></span><b>4가지 접근</b>: Prevention(코드, 강의 강조) · Avoidance(safe state, Banker) · Detection&amp;Recovery · Ignore(Ostrich, 범용 OS). 실무 핵심 = <b>Lock Ordering</b>(Linux 커널도 문서화).</div>
+</section>
+
+<!-- ================= 15 ================= -->
+<section id="c15">
+  <h2><span class="ic">15</span> Disk I/O & HDD</h2>
+  <div class="formula"><b>I/O time = seek + rotation + transfer</b>   (보통 <b>seek가 지배</b>, ms 단위)
+  rotation(평균) = (60/RPM)/2   ·   7200RPM→평균 4.17ms   ·   15000RPM→평균 2ms
+  bandwidth R = 데이터크기 / T_I/O
+  random(4KB) ≈ 0.3 MB/s   vs   sequential ≈ 105 MB/s  (수백 배 차이)</div>
+  <div class="box key"><span class="bl"></span><b>스케줄링 한 줄</b> — <b>FCFS</b>(요청 순, 공정·비효율). <b>SSTF</b>(현 head서 최단 seek, starvation). <b>SCAN</b>(elevator, 한쪽 끝까지 쓸고 반대로). <b>C-SCAN</b>(한 방향만 서비스, 끝에서 처음으로 점프=균일).</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>head=53, 큐 {98,183,37,122,14,124,65,67}, 0–199</th><th>총 이동거리</th></tr>
+    <tr><td>FCFS</td><td><b>640</b></td></tr>
+    <tr><td>SSTF</td><td class="ok"><b>236</b></td></tr>
+    <tr><td>SCAN (0 방향)</td><td><b>236</b></td></tr>
+    <tr><td>C-SCAN</td><td><b>382</b></td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>방향·정의 함정</b>: <b>DMA</b>=controller가 직접 전송(CPU "직접"=X). <b>interrupt</b>=device→CPU(방향!), polling=CPU의 busy-wait. SCAN은 <b>seek만</b> 고려(rotation은 SPTF). keyboard/mouse=character device(block X).</div>
+</section>
+
+<!-- ================= 17 ================= -->
+<section id="c17">
+  <h2><span class="ic">17</span> File System Interface</h2>
+  <div class="box def"><span class="bl"></span><b>정의 1줄</b> — inode=메타데이터+데이터블록 위치(<b>한 FS 안에서만 unique</b>). directory=&lt;inode#, name&gt; 리스트인 특수 파일. fd=인덱스→내부 3단(<b>descriptor table[프로세스별] → open file table[전역, offset·refcnt] → v-node[전역, inode 캐시]</b>).</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Hard link</th><th>Soft(symbolic) link</th></tr>
+    <tr><td>inode</td><td>같은 inode# 공유</td><td>별도 inode + 경로 저장</td></tr>
+    <tr><td>link count</td><td>원본 증가</td><td>영향 없음</td></tr>
+    <tr><td>FS 경계</td><td>못 넘음</td><td>넘을 수 있음</td></tr>
+    <tr><td>원본 삭제 시</td><td>다른 link로 유지</td><td>dangling(깨짐)</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>함정</b>: ① <b>fork</b>한 자식은 open file table 엔트리 <b>공유→offset 공유</b>(독립=X). ② <b>같은 파일 2번 open</b>은 엔트리 따로→<b>offset 독립</b>(공유=X). ③ <b>unlink</b>=link count-- (즉시 삭제 아님, count==0에서만 삭제). ④ 권한은 directory entry가 아니라 <b>inode</b>에. ⑤ write 리턴≠disk 저장(page cache, fsync 필요).</div>
+</section>
+
+<!-- ================= 18 ================= -->
+<section id="c18">
+  <h2><span class="ic">18</span> FS Implementation (VSFS)</h2>
+  <div class="box def"><span class="bl"></span><b>VSFS 레이아웃(순서!)</b> — <b>Superblock → inode bitmap → data bitmap → inode table → data region</b>. bitmap=비트별 free/used. inode=<b>multi-level index</b>(12 direct + single/double/triple indirect)→작은 파일은 direct만, 큰 파일도 지원.</div>
+  <div class="formula"><b>최대 파일 크기</b>   P = block/pointer = 4KB/4B = <b>1024 포인터/블록</b>
+  <b>VSFS(xv6): 12 direct + 1 single indirect</b>
+    = (12 + 1024) × 4KB = 1036 × 4KB = <b>4144 KB</b>
+  full(direct+single+double+triple): (12 + 1024 + 1024² + 1024³)×4KB ≈ <b>4 TB</b> (triple 지배)
+  offset→블록: n=⌊offset/4KB⌋. 0–11 direct / 12–1035 single / 그 이상 double·triple</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>할당 방식</th><th>특징(한 줄)</th></tr>
+    <tr><td>Contiguous</td><td>sequential 최고, <b>외부 단편화 최악</b>·grow 어려움(CD/DVD)</td></tr>
+    <tr><td>Linked</td><td>단편화 없으나 <b>random 최악</b>·fragile</td></tr>
+    <tr><td>FAT</td><td>linked 개선, FAT를 메모리 cache→random 빠름</td></tr>
+    <tr><td>Indexed</td><td>포인터 array, 작은 파일에 overhead 큼</td></tr>
+    <tr><td><b>Multi-level</b> ★</td><td>direct+indirect, overhead 작고 큰 파일 지원(xv6·전통 Unix)</td></tr>
+    <tr><td>Extent</td><td>B+tree extent(Ext4)</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>함정</b>: ① <b>block ≠ sector</b>(block 4KB = sector 512B × 8). ② indirect block 안엔 <b>데이터가 아니라 포인터(disk 주소)</b>. ③ "4KB 파일=direct 12개만"=X(single indirect 1024개 더). ④ inode unique는 <b>한 FS 안</b>(전체 시스템 X). inode 크기 256B→4KB 블록에 16개.</div>
+</section>
+
+<!-- ================= 19 ================= -->
+<section id="c19">
+  <h2><span class="ic">19</span> Fast File System (FFS)</h2>
+  <div class="box def"><span class="bl"></span><b>왜 FFS</b> — Original Unix FS는 디스크 대역폭의 <b>2%</b>만 씀(① block 512B로 작음 ② free list로 블록 산재 ③ inode↔data 멀고 locality 나쁨). FFS는 <b>disk-aware</b>: 연관된 걸 가까운 cylinder에.</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Original Unix</th><th>FFS</th></tr>
+    <tr><td>구조</td><td>한 덩어리(Super+InodeList+Data)</td><td><b>Cylinder/Block Group</b> 여러 개(각 완결)</td></tr>
+    <tr><td>free 관리</td><td>free list</td><td><b>bitmap</b>(글로벌 뷰→contiguous 탐지)</td></tr>
+    <tr><td>block</td><td>512B</td><td><b>4KB</b> + fragment(2/4/8개, 작은 파일 꼬리)</td></tr>
+    <tr><td>superblock</td><td>1개</td><td>그룹마다 <b>복제</b>(신뢰성)</td></tr>
+    <tr><td>대역폭</td><td class="no">2%</td><td class="ok">14~47%</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>할당 정책</b>: 파일 inode+data=같은 group / 한 디렉토리 파일들=같은 group / <b>디렉토리들은 여러 group에 분산</b> / 큰 파일은 chunk로 분산(한 group 독점 방지). <b>함정</b>: bitmap은 FFS가 도입(Original은 free list만), 디렉토리는 모으는 게 아니라 <b>분산</b>.</div>
+</section>
+
+<!-- ================= 20 ================= -->
+<section id="c20">
+  <h2><span class="ic">20</span> Crash Consistency & Journaling</h2>
+  <div class="box def"><span class="bl"></span><b>문제</b> — append 한 번에 써야 할 게 <b>3블록</b>(갱신 inode I' · data bitmap · data block Db)인데 디스크는 <b>한 섹터만 atomic</b>→일부만 써지고 crash→inconsistent. (consistency=구조 일관성, 데이터 보존이 기준 아님.)</div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>crash 시 쓰인 것</th><th>판정</th><th>이유</th></tr>
+    <tr><td>inode + bitmap (Db 안 써져도)</td><td class="ok">consistent</td><td>metadata 일치</td></tr>
+    <tr><td>아무것도 / Db만</td><td class="ok">consistent</td><td>append 전 상태(일치)</td></tr>
+    <tr><td><b>inode만</b> (또는 inode+Db)</td><td class="no">inconsistent</td><td>bitmap free인데 inode가 가리킴→garbage·2중할당</td></tr>
+    <tr><td><b>bitmap만</b> (또는 bitmap+Db)</td><td class="no">inconsistent</td><td>used인데 가리키는 inode 없음→<b>lost block</b></td></tr>
+  </table></div>
+  <div class="formula"><b>Journaling = Write-Ahead Logging (WAL)</b>  — 원본 전에 journal에 먼저
+  ① Journal Write : journal에 TxB + I'·B'·Db 기록 (원본 안 건드림)
+  ② Journal Commit: barrier 후 <b>TxE</b>(commit block) 기록 = "앞 내용 안전" 표식
+  ③ Checkpoint    : 원본 최종 위치에 overwrite → 끝나면 journal free
+  복구: <b>TxE 없음(commit 전)→discard</b>, <b>TxE 있음(commit 후)→redo</b></div>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>모드</th><th>journal 대상</th><th>특징</th></tr>
+    <tr><td>Data journaling</td><td>metadata + 데이터</td><td>가장 안전, write 2배(느림)</td></tr>
+    <tr><td><b>Ordered</b>(metadata) ★</td><td>metadata만</td><td>데이터→metadata commit 순서 강제, garbage 안 가리킴, <b>Linux 기본</b></td></tr>
+    <tr><td>Writeback(metadata)</td><td>metadata만</td><td>가장 빠름, garbage 가리킬 수 있음</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>함정</b>: ① 데이터 사라짐 ≠ inconsistent(구조만 보면 됨). ② commit 후 crash면 <b>redo</b>(discard=X). ③ journaling은 <b>journal area만</b> 스캔(fsck=전체 디스크 스캔, 600GB≈70분, 게다가 "정답"이 아닌 consistent만 만듦). ④ ordered는 데이터는 journal 안 함(순서만 강제).</div>
+</section>
+
+<!-- ================= PA ================= -->
+<section id="pa">
+  <h2><span class="ic">🧩</span> PA3 (xv6 VM) · PA4 (xv6 Threads)</h2>
+  <h3>PA3 — Demand paging · FIFO swap</h3>
+  <div class="box def"><span class="bl"></span><b>Lazy alloc</b>: growproc(n&gt;0)은 sz만 증가(실제 할당 X)→접근 시 page fault. <b>handle_pagefault 분기</b>(fault 주소는 <b>rcr2()=CR2</b>): ① ≥KERNBASE→kill ② <b>스택 범위</b>→guard 이하 kill / PTE_SWAPPED→swap-in / else lazy alloc ③ <b>힙</b>(va&lt;sz)→PTE_SWAPPED→swap-in / pte==0→lazy alloc / <b>present인데 fault→권한오류 kill</b>. (순서: KERNBASE → 스택 → 힙)</div>
+  <div class="formula"><b>swap slot = 8 sector</b>  (1 page 4KB / sector 512B = <b>4096/512 = 8</b>)
+  SWAP_BASE=섹터 2000, NSWAP_SLOT=8192. slot i 시작 = <b>2000 + i·8</b>
+  PTE(present=0): <b>PTE_SWAPPED</b>(bit9)면 swap, 상위비트=slot 번호. swaptable bitmap로 alloc/free.
+  <b>FIFO victim = queue head</b>(가장 오래됨, reference bit 안 봄). swap_out: swap_write→PTE_MKSWAP→kfree.</div>
+  <div class="box trap"><span class="bl"></span><b>PA3 함정</b>: 1 slot = <b>8 sector = 4KB</b>(1섹터·512B=X). FIFO victim=<b>head</b>(ref bit=0 페이지 X). present인데 fault=권한오류(lazy alloc X). swap 대상=user heap/stack(anonymous).</div>
+  <h3>PA4 — clone vs fork · futex</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>fork()</th><th>clone() (thread)</th></tr>
+    <tr><td>주소공간(pgdir)</td><td>복사(copyuvm)</td><td class="ok"><b>공유</b>(같은 pgdir)</td></tr>
+    <tr><td>user stack</td><td>복사본</td><td><b>새로 할당</b>(공유 X)</td></tr>
+    <tr><td>code/data·files·cwd</td><td>복사</td><td>공유</td></tr>
+    <tr><td>pid / tid</td><td>새 pid</td><td>pid 공유, <b>tid 전역 유일</b></td></tr>
+    <tr><td>반환</td><td>parent=pid / child=0</td><td>parent=tid / child=0</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>PA4 함정</b>: thread는 <b>주소공간 공유 ≠ stack 공유</b>(stack은 thread별 분리). clone도 child는 <b>0 반환</b>. thread 회수 시 kstack만 free, <b>pgdir은 공유라 free 안 함</b>. wait는 thread child를 process child보다 먼저. futex: <b>물리주소</b>를 sleep 채널로(다른 주소공간 간섭 방지), 비교-후-sleep은 <b>atomic</b>(lost wakeup 방지). mutex 3-state(0 unlocked/1 locked/2 locked+waiter), unlock은 <b>old==2일 때만</b> futex_wake.</div>
+  <div class="box note"><span class="bl"></span>코드 레벨: <a href="pa3_vm.html"><b>PA3 정리본 »</b></a> · <a href="pa4_threads.html"><b>PA4 정리본 »</b></a></div>
+</section>
+
+<!-- ================= 함정 모음 ================= -->
+<section id="traps">
+  <h2><span class="ic">⚠️</span> 함정 모음 (전 챕터 단골)</h2>
+  <div class="box trap"><span class="bl"></span><ul style="margin:0;padding-left:18px;line-height:1.85">
+    <li><b>10</b> Belady's anomaly = <b>FIFO만</b>(LRU/OPT 없음). Clock R=1→clear&전진(즉시 evict X), R=0이 victim. user code=drop, anonymous(heap/stack)=반드시 swap.</li>
+    <li><b>11</b> <b>Stack=thread별 고유, Heap=공유</b>. thread switch가 빠른 이유=TLB flush 불필요.</li>
+    <li><b>12</b> TestAndSet 3줄 코드는 <b>한 명령어·atomic</b>(여러 줄이라 끼임=거짓). interrupt off는 멀티코어 불충분.</li>
+    <li><b>13</b> CV는 <b>while</b>로 재검사(if=X, Mesa). CV는 history 없음(signal 유실). 생산자소비자 counting을 mutex보다 먼저 wait.</li>
+    <li><b>14</b> deadlock 4조건은 <b>AND</b>(하나만=불가). 4조건 만족≠항상 발생(필요조건). Lock ordering=<b>circular wait</b> 제거(hold-and-wait X). RAG cycle+multi-instance=불확실.</li>
+    <li><b>15</b> DMA=controller 직접(CPU 직접=X). interrupt 방향=device→CPU. SCAN은 seek만(rotation X).</li>
+    <li><b>17</b> fork=offset 공유 / 같은 파일 2번 open=offset 독립. unlink=count-- (즉시 삭제 X). 권한은 inode에. write≠disk 저장.</li>
+    <li><b>18</b> block(4KB) ≠ sector(512B): 1 block = 8 sector. indirect block엔 포인터(데이터 X). inode unique는 한 FS 안.</li>
+    <li><b>19</b> bitmap은 FFS 도입(Original=free list). 디렉토리는 모으는 게 아니라 <b>분산</b>. superblock은 그룹마다 복제.</li>
+    <li><b>20</b> 데이터 사라짐 ≠ inconsistent. commit 후 crash=<b>redo</b>(discard X). inode만=garbage·2중할당 / bitmap만=lost block. ordered는 데이터 journal 안 함.</li>
+    <li><b>PA3</b> swap slot=8 sector(=4KB, 1섹터 X). FIFO victim=head. present인데 fault=권한오류.</li>
+    <li><b>PA4</b> thread는 주소공간 공유 ≠ stack 공유. clone child도 0 반환. pgdir은 공유라 free 안 함. futex 채널=물리주소.</li>
+  </ul></div>
+</section>
+
+<!-- ================= 숫자 모음 ================= -->
+<section id="nums">
+  <h2><span class="ic">🔢</span> 꼭 외울 숫자 모음</h2>
+  <div class="box key"><span class="bl"></span><ul style="margin:0;padding-left:18px;line-height:1.9">
+    <li><b>disk vs memory</b>: 10⁵~10⁶배 느림. AMAT = P_hit·T_M + P_miss·T_D.</li>
+    <li><b>예제 fault</b>(string 1 2 3 4 1 2 5 1 2 3 4 5, frame 3): <b>OPT 7 / RANDOM 8 / FIFO 9 / LRU 10</b>. FIFO 3frame=9, 4frame=10(anomaly).</li>
+    <li><b>RPM→rotation</b>: 7200RPM=평균 4.17ms, 15000RPM=평균 2ms.</li>
+    <li><b>디스크 스케줄링</b>(head 53, 위 큐): FCFS <b>640</b> / SSTF <b>236</b> / SCAN <b>236</b> / C-SCAN <b>382</b>.</li>
+    <li><b>block</b> = 4KB = sector(512B) × <b>8</b>. inode = 256B → 4KB 블록에 16개. 포인터 = 4B → 블록당 <b>1024</b>개.</li>
+    <li><b>VSFS 최대 파일</b> = (12 direct + 1024 single) × 4KB = <b>4144 KB</b>. full(+double+triple) ≈ 4TB.</li>
+    <li><b>FFS 대역폭</b>: Original <b>2%</b> → FFS <b>14~47%</b>. fragment=block당 2/4/8개.</li>
+    <li><b>crash</b>: append=3블록(inode·bitmap·data). fsck 600GB≈70분. Ext3/4 batching≈5초.</li>
+    <li><b>PA3</b>: swap slot=<b>8 sector</b>(4096/512). SWAP_BASE=2000, NSWAP_SLOT=8192, slot i=2000+i·8. STACK_MAX=16KB. PHYSTOP=32MB.</li>
+    <li><b>PA4</b>: mutex 3-state 0/1/2. NPROC=64. user-level thread가 kernel-level보다 10~100배 빠름.</li>
+    <li><b>semaphore 초기값</b>: mutex=1, empty=N, full=0.</li>
+  </ul></div>
+</section>
+
+<nav class="bottom">
+  <a href="index.html"><span class="nl">이전</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="0_exam_cram.html"><span class="nl">다음</span><span class="nt">시험 직전 벼락치기 →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 00. 치트시트(전 챕터 압축) · 강의 보정 전사 + 슬라이드 종합</div>
+
+</div></body></html>

@@ -1,0 +1,567 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>19. Fast File System (FFS) | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-ffs"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 19</span>
+  <h1>Fast File System (FFS)</h1>
+  <div class="sub">왜 Original Unix FS는 디스크 대역폭의 2%만 썼나 — "Disk Awareness"로 seek를 줄여 만든 첫 고성능 파일 시스템</div>
+  <div class="chips"><span>Original Unix FS</span><span>2% bandwidth</span><span>disk awareness</span><span>cylinder/block group</span><span>bitmap</span><span>fragment</span><span>FS parameterization</span><span>Ext2/3/4의 뿌리</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#orig">Original Unix FS</a>
+  <a href="#slow">왜 느렸나</a>
+  <a href="#aware">Disk Awareness</a>
+  <a href="#bitmap">Bitmap</a>
+  <a href="#cg">Cylinder Group</a>
+  <a href="#alloc">할당 정책</a>
+  <a href="#frag">Fragment</a>
+  <a href="#param">FS Parameterization</a>
+  <a href="#etc">부가 기능·결과</a>
+  <a href="#cmp">비교표</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li><b>Original Unix FS</b>(Ken Thompson) = Super Block + Inode List + Data Blocks. <b>Inode/Data bitmap이 없고</b> free space를 <b>free list</b>(linked list, head는 super block)로 관리. → 디스크 최대 대역폭의 <b>겨우 2%</b>만 사용.</li>
+    <li>느린 이유 3가지: ① <b>blocks too small</b>(512B sector) ② <b>unorganized freelist</b> → aging되며 fragmentation, 연속 블록도 떨어져 seek ③ <b>poor locality</b> — inode와 data block이 멀고, 한 디렉토리의 inode들이 흩어져 enumeration(<code>ls</code>, <code>grep foo *.c</code>) 성능 최악.</li>
+    <li>FFS 핵심 아이디어 = <b>Disk Awareness</b>(BSD: McKusick, Joy, Leffler, Fabry). 인터페이스는 그대로, 내부 구현만 바꿔 <b>연관된 것을 가까운 cylinder에 두어 seek를 최소화</b>.</li>
+    <li>해결책: <b>Bitmap</b>(연속 free block을 글로벌 뷰로 찾기) · <b>Cylinder/Block Group</b>(그룹마다 super block 복제 + inode/data bitmap + inode + data) · <b>큰 block(4KB)</b> + <b>Fragment</b>(작은 파일·꼬리용 sub-block) · <b>FS Parameterization</b>(회전 고려 interleaving) · <b>스마트 할당 정책</b>.</li>
+    <li>결과: 대역폭 <b>2%(3~5%) → 14~47%</b>로 비약적 향상. FS가 꽉 차면 throughput 약 절반으로 하락. <b>FFS는 Ext2/3/4의 근간.</b></li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① "왜 2%만 썼나" 3가지 원인 서술 ② Original Unix FS vs FFS 구조/free space 관리 비교 O/X ③ cylinder group이 seek를 줄이는 <b>원리</b> 서술 ④ 할당 정책 매칭(파일 inode+data=같은 그룹 / 디렉토리=분산 / 큰 파일=여러 그룹) ⑤ fragment의 동기·동작 O/X(internal frag) ⑥ bitmap vs free list 함정 ⑦ super block 복제 이유.</p>
+</div>
+
+<!-- ============ 1. Original Unix FS ============ -->
+<section id="orig">
+  <h2><span class="ic">①</span> The Original Unix FS — 구조</h2>
+  <div class="sec-lead">Ken Thompson이 만든 첫 Unix 파일 시스템. VSFS(Very Simple FS)와 유사하지만, 결정적으로 <b>bitmap이 없다</b>.</div>
+
+  <div class="box def"><span class="bl"></span><b>Original Unix FS 레이아웃</b> = <b>Super Block · Inode List · Data Blocks</b> 세 영역.
+    <ul>
+      <li><b>Super block</b>: 파일 시스템 기본 정보 + <b>inode/data block free list의 head</b>를 보관.</li>
+      <li><b>Inode list</b>: inode를 index로 참조. 모든 inode는 같은 크기.</li>
+      <li><b>Data blocks</b>: 한 data block은 오직 한 파일에만 속함. block size = sector = <b>512 byte</b>.</li>
+    </ul>
+  </div>
+
+  <div class="box key"><span class="bl"></span><b>핵심 차이 — Inode Bitmap / Data Bitmap이 "없다".</b> bitmap은 <em>나중에 FFS에서 추가</em>되어 지금까지 쓰이는 것. Original에서는 free space를 <b>free list로만</b> 관리.</div>
+
+  <div class="box prof"><span class="bl"></span>"사실은 여기에 Inode Bitmap과 Data Block Bitmap은 없어요. 왜냐하면 그것은 나중에 Fast File System에서 추가가 됐고, 그것이 계속 사용되어 온 거거든요." — 즉 <b>오늘날 FS의 bitmap은 FFS의 유산</b>이다.</div>
+
+  <div class="box note"><span class="bl"></span><b>Free List 기반 관리:</b> inode용 free list 하나 + data block용 free list 하나. free한 것은 linked list에 매달아 두고, 할당 시 하나 떼어 쓰고, 해제 시 다시 붙인다. 매우 심플. <b>list의 head는 super block 안에 있다.</b></div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <text x="20" y="24" font-size="14" font-weight="700" fill="#1f2733">Original Unix FS 레이아웃 (bitmap 없음)</text>
+    <!-- super block -->
+    <rect x="20" y="44" width="90" height="46" rx="5" fill="#f1ecfe" stroke="#7048e8" stroke-width="2"/>
+    <text x="65" y="64" text-anchor="middle" font-weight="700" fill="#5f3dc4" font-size="12">Super</text>
+    <text x="65" y="80" text-anchor="middle" font-weight="700" fill="#5f3dc4" font-size="12">Block</text>
+    <!-- inode list -->
+    <rect x="115" y="44" width="160" height="46" rx="5" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="2"/>
+    <text x="195" y="71" text-anchor="middle" font-weight="700" fill="#28409b" font-size="12.5">Inode List</text>
+    <!-- data blocks -->
+    <rect x="280" y="44" width="420" height="46" rx="5" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/>
+    <text x="490" y="71" text-anchor="middle" font-weight="700" fill="#2b8a3e" font-size="12.5">Data Blocks (512B each)</text>
+    <text x="65" y="108" text-anchor="middle" font-size="10.5" fill="#5f3dc4">free list head</text>
+
+    <!-- free list illustration -->
+    <text x="20" y="150" font-size="12.5" font-weight="700" fill="#1f2733">Free Space = Free List (linked list)</text>
+    <g font-size="11" text-anchor="middle">
+      <rect x="120" y="160" width="60" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="150" y="178">free</text>
+      <rect x="230" y="160" width="60" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="260" y="178">free</text>
+      <rect x="340" y="160" width="60" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="370" y="178">free</text>
+      <rect x="450" y="160" width="60" height="28" rx="4" fill="#fff" stroke="#94a3b8"/><text x="480" y="178">free</text>
+    </g>
+    <defs><marker id="al" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#46505f"/></marker></defs>
+    <line x1="65" y1="92" x2="118" y2="160" stroke="#46505f" stroke-width="1.5" marker-end="url(#al)"/>
+    <line x1="180" y1="174" x2="228" y2="174" stroke="#46505f" stroke-width="1.5" marker-end="url(#al)"/>
+    <line x1="290" y1="174" x2="338" y2="174" stroke="#46505f" stroke-width="1.5" marker-end="url(#al)"/>
+    <line x1="400" y1="174" x2="448" y2="174" stroke="#46505f" stroke-width="1.5" marker-end="url(#al)"/>
+    <text x="560" y="178" font-size="11" fill="#c92a2a">인접 여부에 무관심 → 할당 시 흩어짐</text>
+  </svg>
+  <figcaption><b>그림 19-1.</b> Original Unix FS는 <b>Super Block · Inode List · Data Blocks</b> 3영역뿐. free space는 super block에 head를 둔 <b>free list</b>로만 관리 — 연속 free block을 알 수 없어 할당이 흩어진다.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 2. 왜 느렸나 ============ -->
+<section id="slow">
+  <h2><span class="ic">②</span> Why So Slow? — 디스크 대역폭의 2%만 사용</h2>
+  <div class="sec-lead">Original Unix FS는 성능이 처참했다. <b>최대 대역폭의 2%</b>밖에 못 썼다 — 100MB/s 디스크에서 2MB/s. 이게 FFS 탄생의 출발점.</div>
+
+  <div class="box prof"><span class="bl"></span>"하드디스크가 최대 성능 100MB/s를 낸다고 치면, 실제로 Unix File System을 구동하니까 성능이 <b>2MB/s밖에 안 나오는</b> 거죠." — 사람들이 불만을 제기했고, BSD Unix 사람들이 <b>"왜 이렇게 느린가"를 밝혀내</b> 고친 것이 FFS다.</div>
+
+  <h3>원인 3가지 (시험 빈출 — 셋 다 외워라)</h3>
+  <div class="box trap"><span class="bl"></span>
+    <b>Problem 1 · Blocks too small (512B sector):</b> ① file index가 너무 커지고 indirect block이 많이 필요. ② <b>transfer rate가 낮다</b> — 한 번에 한 block(512B)만 가져옴. head positioning은 비싼데 겨우 512B 읽고 또 다른 sector로 가니 비효율의 극치.<br><br>
+    <b>Problem 2 · Unorganized freelist:</b> free list는 그냥 "다음 free block"을 가리킬 뿐 → <b>연속된 파일 블록이 가깝게 모이지 않음</b>. 순차 접근(sequential read)에도 매번 seek 비용을 낸다. 게다가 <b>aging</b>: 파일을 만들고 지우길 반복할수록 점점 <b>fragmented</b>.<br><br>
+    <b>Problem 3 · Poor locality:</b> ① inode가 data block에서 <b>멀리</b> 떨어짐 → pathname 변환·파일/디렉토리 조작 시 inode↔data 사이 긴 seek. ② 한 디렉토리의 파일들이 연속된 inode slot에 안 들어감 → <b>enumeration 성능 최악</b>(<code>ls</code>, <code>grep foo *.c</code>).
+  </div>
+
+  <div class="box prof"><span class="bl"></span>"File System이 계속 나이가 들면 들수록(<b>Aging</b>), File과 관련된 Block들이 서로 <b>Fragment</b>가 된다. … 노란색 A1, A2, A3가 멀리 떨어져 있으면, 이 파일을 <b>Sequential Read를 해도 랜덤 액세스</b>를 해야 되죠." — 그리고 <b>inode↔data block</b>도 서로 연관되어 접근되는데 거리가 너무 멀어 전부 seek가 된다.</div>
+
+  <div class="box key"><span class="bl"></span><b>"The original FS treats disks like random-access memory!"</b> — Original Unix FS는 디스크를 마치 RAM처럼(어디에 두든 접근 비용 동일한 것처럼) 다뤘다. 하지만 디스크는 seek/rotation이 지배적인 장치다. 이 무지가 2% 성능의 본질.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 240" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <text x="20" y="22" font-size="13.5" font-weight="700" fill="#1f2733">Poor locality: inode와 data가 멀고, 같은 파일 블록도 흩어짐</text>
+    <!-- track strip -->
+    <rect x="20" y="40" width="680" height="44" rx="6" fill="#f7f9fc" stroke="#94a3b8"/>
+    <g text-anchor="middle" font-size="11.5" font-weight="700">
+      <rect x="34" y="48" width="44" height="28" fill="#eaf0ff" stroke="#3a5bd9"/><text x="56" y="66" fill="#28409b">iA</text>
+      <rect x="118" y="48" width="44" height="28" fill="#e8f8ec" stroke="#2f9e44"/><text x="140" y="66" fill="#2b8a3e">A1</text>
+      <rect x="232" y="48" width="44" height="28" fill="#eaf0ff" stroke="#3a5bd9"/><text x="254" y="66" fill="#28409b">iB</text>
+      <rect x="330" y="48" width="44" height="28" fill="#e8f8ec" stroke="#2f9e44"/><text x="352" y="66" fill="#2b8a3e">B2</text>
+      <rect x="446" y="48" width="44" height="28" fill="#e8f8ec" stroke="#2f9e44"/><text x="468" y="66" fill="#2b8a3e">A3</text>
+      <rect x="560" y="48" width="44" height="28" fill="#e8f8ec" stroke="#2f9e44"/><text x="582" y="66" fill="#2b8a3e">A2</text>
+      <rect x="630" y="48" width="44" height="28" fill="#e8f8ec" stroke="#2f9e44"/><text x="652" y="66" fill="#2b8a3e">B1</text>
+    </g>
+    <!-- seek arcs for file A: iA->A1->A2->A3 -->
+    <defs><marker id="ared" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#e03131"/></marker></defs>
+    <path d="M56,48 Q98,8 140,48" fill="none" stroke="#e03131" stroke-width="2" marker-end="url(#ared)"/>
+    <path d="M140,76 Q360,150 582,76" fill="none" stroke="#e03131" stroke-width="2" marker-end="url(#ared)"/>
+    <path d="M582,48 Q525,10 468,48" fill="none" stroke="#e03131" stroke-width="2" marker-end="url(#ared)"/>
+    <text x="360" y="170" text-anchor="middle" font-size="12" fill="#c92a2a" font-weight="700">파일 A 읽기 = iA→A1→A2→A3, 매 단계가 긴 seek (sequential인데 random처럼 동작)</text>
+    <text x="360" y="200" text-anchor="middle" font-size="11.5" fill="#46505f">inode(iA,iB)와 data(A1..)가 멀고, 같은 파일 블록(A1,A2,A3)도 흩어져 있음</text>
+    <text x="360" y="220" text-anchor="middle" font-size="11" fill="#46505f">+ block이 512B sector라 head positioning당 읽는 양이 적어 transfer rate도 낮음</text>
+  </svg>
+  <figcaption><b>그림 19-2.</b> aging으로 흩어진 블록 + inode와 data의 먼 거리 → 순차 읽기조차 random access. 디스크를 RAM처럼 다룬 대가.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 3. Disk Awareness ============ -->
+<section id="aware">
+  <h2><span class="ic">③</span> FFS의 접근: Disk Awareness</h2>
+  <div class="sec-lead">FFS = BSD Unix(McKusick, Joy, Leffler, Fabry, 80년대). <b>인터페이스는 그대로, 내부 구현만 교체.</b> 핵심 한 단어: disk awareness.</div>
+
+  <div class="box def"><span class="bl"></span><b>FFS 설계 방법론:</b> ① state-of-the-art 시스템을 <b>측정</b> → ② 근본 문제를 <b>식별·이해</b>("디스크를 RAM처럼 다룸") → ③ 아이디어를 얻어 <b>더 나은 시스템</b>을 만든다. (당시 엔지니어링 사고의 모범)</div>
+
+  <div class="box key"><span class="bl"></span><b>Idea = "disk aware"한 FS 구조와 할당 정책.</b> 핵심 원칙: <b>"Place related things on nearby cylinders to reduce seeks"</b> — 연관된 것을 가까운 cylinder에 두어 seek를 줄인다. 결과로 <b>disk utilization↑, response time↓</b>.</div>
+
+  <div class="box prof"><span class="bl"></span>"File Operation은 사실 <b>연관된 많은 파일들이 동시에 접근</b>돼요. … 이 Disk Awareness라는 건, 이렇게 연관된 것을 가급적 가까운 곳에 둬서 <b>Seek를 줄이자</b>는 겁니다. Disk는 Seek가 있으면 성능이 안 좋게 나타나니까, On-Disk Layout Management로 disk seek를 최대한 줄이자는 게 핵심." — <em>인터페이스는 그대로, 구현만 바꾼다</em>가 또 하나의 포인트.</div>
+
+  <div class="box note"><span class="bl"></span><b>연관성의 예:</b> ① 같은 파일의 data block들. ② <b>한 파일의 inode ↔ 그 파일의 data block</b>(파일을 읽으려면 inode→data 순서). ③ <b>디렉토리 inode ↔ 디렉토리 data ↔ 그 안 파일들의 inode</b>(full path name 변환). 이것들이 모두 "가까이 두어야 할" 연관 블록이다.</div>
+</section>
+
+<!-- ============ 4. Bitmap ============ -->
+<section id="bitmap">
+  <h2><span class="ic">④</span> 해결책 1 — Bitmap (vs Free List)</h2>
+  <div class="sec-lead">unorganized freelist 문제의 답. FFS가 <b>Inode Bitmap · Data Bitmap</b>을 도입 — 오늘날까지 표준.</div>
+
+  <div class="box def"><span class="bl"></span><b>Bitmap</b> = free block들의 비트맵. 각 비트가 해당 inode/block의 free 여부(예: <code>1010101111111000001111111000101100</code>). <b>하나만 읽으면 전체 free space 현황</b>을 파악. 작아서 보통 <b>전체를 메모리에 상주</b>시킨다.</div>
+
+  <div class="box key"><span class="bl"></span><b>왜 free list보다 좋은가 — 글로벌 뷰:</b> free list는 인접 free block이 있는지 <b>전혀 모른다</b>. block 2개를 할당하면 순서대로 떼어 주니 운 좋으면 인접, 대부분 떨어짐. bitmap은 <b>전체 그림을 보면서 "연속된 두 block은 어디"인지 확인</b> → <b>contiguous block을 찾기 쉽고</b>, fragmentation에 강한 할당이 가능하다.</div>
+
+  <div class="box note"><span class="bl"></span><b>Trade space for time:</b> bitmap 자체가 약간의 block을 차지하지만(공간 대가), 연속 공간을 빠르게 찾아 seek를 줄이는 시간 이득이 훨씬 크다. 예: 4GB disk / 4KB block이면 block 수 = 1M개 → bitmap 1M bit = 128KB(메모리에 충분히 상주).</div>
+
+  <figure>
+  <svg viewBox="0 0 720 200" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <!-- free list -->
+    <text x="20" y="24" font-size="13" font-weight="700" fill="#c92a2a">Free List (Original): 인접 여부 모름</text>
+    <g text-anchor="middle" font-size="11">
+      <rect x="30" y="36" width="50" height="26" fill="#fdecec" stroke="#e03131"/><text x="55" y="53">free</text>
+      <rect x="170" y="36" width="50" height="26" fill="#fdecec" stroke="#e03131"/><text x="195" y="53">free</text>
+      <rect x="300" y="36" width="50" height="26" fill="#fdecec" stroke="#e03131"/><text x="325" y="53">free</text>
+    </g>
+    <line x1="80" y1="49" x2="168" y2="49" stroke="#e03131" stroke-width="1.5" marker-end="url(#ared)"/>
+    <line x1="220" y1="49" x2="298" y2="49" stroke="#e03131" stroke-width="1.5" marker-end="url(#ared)"/>
+    <text x="430" y="53" font-size="11.5" fill="#c92a2a">→ "연속 2개 어디?" 답 못함</text>
+
+    <!-- bitmap -->
+    <text x="20" y="110" font-size="13" font-weight="700" fill="#2b8a3e">Bitmap (FFS): 한눈에 전체 상황 + 연속 free 탐지</text>
+    <g font-family="monospace" font-size="14" font-weight="700">
+      <text x="30" y="140" fill="#1f2733">1 0 1 0 1 0 1 1 1 1 1 1 0 0 0</text>
+    </g>
+    <rect x="120" y="126" width="92" height="20" fill="none" stroke="#2f9e44" stroke-width="2.5"/>
+    <text x="166" y="166" text-anchor="middle" font-size="11.5" fill="#2b8a3e" font-weight="700">연속된 1들(free) 한 번에 발견</text>
+    <text x="430" y="140" font-size="11.5" fill="#2b8a3e">1=free, 0=used (강의 컨벤션 기준)</text>
+    <text x="430" y="160" font-size="11" fill="#46505f">small → 전체를 메모리에 상주</text>
+  </svg>
+  <figcaption><b>그림 19-3.</b> free list는 인접성을 모르지만, bitmap은 글로벌 뷰로 연속 free block을 즉시 찾는다 → contiguous 할당 → fragmentation 저항.</figcaption>
+  </figure>
+  <div class="box note" style="margin-top:8px"><span class="bl"></span>표기 주의: 슬라이드 예시는 1=free로 설명하지만, 실제 구현(xv6 등)은 1=used인 경우도 많다. <b>시험에서는 "각 비트가 free/used를 나타낸다"는 개념</b>이 핵심이고 1/0의 방향은 문제 정의를 따른다.</div>
+</section>
+
+<!-- ============ 5. Cylinder Group ============ -->
+<section id="cg">
+  <h2><span class="ic">⑤</span> 해결책 2 — Cylinder Group (= Block Group)</h2>
+  <div class="sec-lead">poor locality 문제의 핵심 답. 디스크를 여러 <b>cylinder group</b>으로 나누고, 각 그룹이 <b>완결된 미니 파일시스템</b> 구조를 갖는다.</div>
+
+  <div class="box def"><span class="bl"></span><b>Cylinder Group</b> = <b>인접한 cylinder들을 묶은 그룹</b>. 같은 그룹 안의 데이터는 <b>head가 조금만 움직여도(짧은 seek)</b> 접근 가능 → 빠른 response.</div>
+
+  <div class="box key"><span class="bl"></span><b>cylinder group이 seek를 줄이는 원리:</b> inode↔data block, 디렉토리↔파일은 서로 연관되어 접근된다. <b>연관된 것들을 같은 cylinder group에 모아두면</b>, 그것들을 잇따라 접근할 때 <b>seek distance가 짧아져</b> 그만큼 성능이 빨라진다. (멀리 흩어졌던 Original의 정반대)</div>
+
+  <div class="box prof"><span class="bl"></span>"Cylinder Group의 특징이 뭘까요? <b>Head가 조금만 움직여도 같은 Cylinder Group 내의 데이터를 접근</b>할 수 있어요. … 서로 연관된 것들은 같은 Cylinder Group에 넣어주면, Seek Distance가 짧아지니까 그만큼 성능이 빨라질 수 있다."</div>
+
+  <div class="box note"><span class="bl"></span><b>Cylinder Group = Block Group (같은 뜻).</b> 현대 드라이브는 disk geometry(실제 실린더 정보)를 노출하지 않으므로, 현대 FS(Ext2/3/4)는 같은 개념을 <b>"block group"</b>이라 부른다. block size는 throughput을 위해 <b>4KB</b>로 키웠다.</div>
+
+  <h3>각 그룹 내부 구조 (반복됨)</h3>
+  <div class="box key"><span class="bl"></span>각 cylinder/block group은 <b>[Super Block 복사본(S) · Inode Bitmap(IB) · Data Bitmap(DB) · Inode list · Data Blocks]</b>를 모두 담는다. 이 구조가 그룹마다 반복.</div>
+  <div class="box trap"><span class="bl"></span><b>Super Block을 그룹마다 두는 이유 = 신뢰성(replication).</b> super block은 어디에 bitmap이 있고 어디부터 inode 테이블인지를 담은 가장 중요한 block — <b>하나 깨지면 FS 전체를 못 쓴다</b>. 그래서 의도적으로 복제해, 하나가 깨져도 다른 복사본으로 복구. (성능이 아니라 <b>reliability</b>가 목적인 점 주의)</div>
+
+  <figure>
+  <svg viewBox="0 0 720 320" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <text x="20" y="22" font-size="13.5" font-weight="700" fill="#1f2733">디스크를 cylinder/block group으로 분할 → 각 그룹에 동일 구조 반복</text>
+    <!-- platter with cylinder groups -->
+    <circle cx="120" cy="150" r="95" fill="#fff" stroke="#94a3b8"/>
+    <circle cx="120" cy="150" r="72" fill="none" stroke="#cbd5e1"/>
+    <circle cx="120" cy="150" r="48" fill="none" stroke="#cbd5e1"/>
+    <circle cx="120" cy="150" r="24" fill="none" stroke="#cbd5e1"/>
+    <path d="M120,150 L120,55 A95,95 0 0,1 187,82 Z" fill="#eaf0ff" opacity="0.7"/>
+    <path d="M120,150 L187,82 A95,95 0 0,1 200,160 Z" fill="#e8f8ec" opacity="0.7"/>
+    <path d="M120,150 L200,160 A95,95 0 0,1 150,238 Z" fill="#fff4e0" opacity="0.7"/>
+    <text x="155" y="95" font-size="10.5" fill="#28409b" font-weight="700">CG0</text>
+    <text x="175" y="135" font-size="10.5" fill="#2b8a3e" font-weight="700">CG1</text>
+    <text x="150" y="200" font-size="10.5" fill="#b5510a" font-weight="700">CG2</text>
+    <text x="120" y="265" text-anchor="middle" font-size="11" fill="#46505f">인접 cylinder들을 그룹으로</text>
+
+    <!-- group internal layout -->
+    <text x="300" y="60" font-size="12.5" font-weight="700" fill="#1f2733">한 그룹 내부 (모든 그룹 동일)</text>
+    <g font-size="11" text-anchor="middle" font-weight="700">
+      <rect x="300" y="74" width="46" height="34" fill="#f1ecfe" stroke="#7048e8"/><text x="323" y="95" fill="#5f3dc4">S</text>
+      <rect x="348" y="74" width="40" height="34" fill="#fde7f3" stroke="#c2255c"/><text x="368" y="95" fill="#a61e4d">IB</text>
+      <rect x="390" y="74" width="40" height="34" fill="#fde7f3" stroke="#c2255c"/><text x="410" y="95" fill="#a61e4d">DB</text>
+      <rect x="432" y="74" width="110" height="34" fill="#eaf0ff" stroke="#3a5bd9"/><text x="487" y="95" fill="#28409b">Inodes</text>
+      <rect x="544" y="74" width="156" height="34" fill="#e8f8ec" stroke="#2f9e44"/><text x="622" y="95" fill="#2b8a3e">Data Blocks</text>
+    </g>
+    <text x="323" y="124" text-anchor="middle" font-size="9.5" fill="#5f3dc4">super(복제)</text>
+    <text x="368" y="124" text-anchor="middle" font-size="9.5" fill="#a61e4d">inode bm</text>
+    <text x="410" y="124" text-anchor="middle" font-size="9.5" fill="#a61e4d">data bm</text>
+
+    <!-- whole disk strip of groups -->
+    <text x="300" y="165" font-size="12.5" font-weight="700" fill="#1f2733">On-disk layout (block group 시퀀스)</text>
+    <g font-size="10.5" text-anchor="middle" font-weight="700">
+      <rect x="300" y="178" width="120" height="30" fill="#f7f9fc" stroke="#3a5bd9"/><text x="360" y="197" fill="#28409b">Block group 0</text>
+      <rect x="424" y="178" width="120" height="30" fill="#f7f9fc" stroke="#2f9e44"/><text x="484" y="197" fill="#2b8a3e">Block group 1</text>
+      <rect x="548" y="178" width="40" height="30" fill="#f7f9fc" stroke="#94a3b8"/><text x="568" y="197" fill="#46505f">…</text>
+      <rect x="592" y="178" width="108" height="30" fill="#f7f9fc" stroke="#f08c00"/><text x="646" y="197" fill="#b5510a">group N-1</text>
+    </g>
+    <text x="300" y="245" font-size="11.5" fill="#c92a2a" font-weight="700">관련 inode + data를 같은 그룹에 → seek 짧음</text>
+    <text x="300" y="265" font-size="11.5" fill="#5f3dc4">S를 모든 그룹에 복제 → 하나 깨져도 복구(신뢰성)</text>
+    <text x="300" y="285" font-size="11.5" fill="#2b8a3e">block size 512B → 4KB 로 키워 throughput↑</text>
+  </svg>
+  <figcaption><b>그림 19-4.</b> 디스크 → 여러 cylinder/block group. 각 그룹은 <b>S·IB·DB·Inodes·Data</b>를 모두 보유. 연관 블록을 같은 그룹에 모아 seek를 줄이고, super block 복제로 신뢰성 확보.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 6. 할당 정책 ============ -->
+<section id="alloc">
+  <h2><span class="ic">⑥</span> 해결책 3 — Allocation Policies (연관된 것을 함께)</h2>
+  <div class="sec-lead">cylinder group을 잘 쓰려면 "무엇을 어느 그룹에 둘지"가 핵심. 한 줄 원칙: <b>"keep related stuff together"</b> (단, 디렉토리는 분산).</div>
+
+  <div class="box key"><span class="bl"></span><b>3대 할당 규칙</b> (시험 매칭 단골):
+    <ul>
+      <li><b>파일의 inode + data block → 같은 cylinder group.</b> inode를 보면 곧 data도 본다 → 함께 두어 seek↓.</li>
+      <li><b>한 디렉토리 안의 파일들 → 그 디렉토리의 cylinder group에.</b> 한 이름을 접근하면 보통 여러 개를 함께 접근(<code>ls -l</code>) → 모아둔다.</li>
+      <li><b>디렉토리 자체 → 여러 그룹으로 분산(balance).</b> <b>allocated directory가 적고 free inode가 많은</b> cylinder group에 새 디렉토리를 배치.</li>
+      <li><b>큰 파일 → 여러 cylinder group으로 분산.</b> 한 파일이 그룹 하나를 독점하지 못하게 chunk로 쪼개 나눔.</li>
+    </ul>
+  </div>
+
+  <div class="box prof"><span class="bl"></span>"새로운 디렉토리가 만들어질 땐 그것을 <b>새로운 Cylinder Group</b>에 넣으려 했고요. 그런 디렉토리 안에 파일들이 만들어질 땐, 그 파일의 Inode와 Data Block을 <b>같은 Cylinder Group</b>에 넣어 놓도록 했습니다. … 패키지를 설치하면 디렉토리 하나 + 그 안 여러 파일이 함께 실행될 텐데, 같은 그룹에 있으니 함께 read되고 seek를 줄이죠."</div>
+
+  <div class="confuse box"><span class="bl"></span><b>왜 디렉토리는 "모으기"가 아니라 "분산"인가?</b> 파일의 inode+data는 함께 접근되니 모은다. 하지만 <b>디렉토리까지 인접한 것만 모으면 한 cylinder group에 전부 몰려</b> 그룹 간 불균형이 생긴다. 그래서 디렉토리는 일부러 <b>여러 그룹에 퍼뜨려 밸런싱</b>(free inode 많은 그룹으로). "모으기 vs 분산"을 헷갈리지 말 것 — <b>파일 내용은 모으고, 디렉토리는 분산</b>.</div>
+
+  <div class="box note"><span class="bl"></span><b>큰 파일 분산의 이유:</b> 파일이 너무 크면 한 그룹의 data block을 다 소진해버린다. 그래서 큰 파일은 chunk로 나눠 일부는 현재 그룹, 일부는 다음 그룹… 식으로 분산 → 한 파일의 독점을 막는다. (작은 파일들은 여전히 자기 그룹에 모임)</div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <text x="20" y="22" font-size="13.5" font-weight="700" fill="#1f2733">할당 정책: 파일 내용은 모으고, 디렉토리는 분산</text>
+    <!-- group boxes -->
+    <g font-size="11.5" font-weight="700" text-anchor="middle">
+      <rect x="30" y="44" width="200" height="160" rx="8" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="2"/>
+      <text x="130" y="64" fill="#28409b">Cylinder Group A</text>
+      <rect x="260" y="44" width="200" height="160" rx="8" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/>
+      <text x="360" y="64" fill="#2b8a3e">Cylinder Group B</text>
+      <rect x="490" y="44" width="200" height="160" rx="8" fill="#fff4e0" stroke="#f08c00" stroke-width="2"/>
+      <text x="590" y="64" fill="#b5510a">Cylinder Group C</text>
+    </g>
+    <!-- dir1 in A with its files -->
+    <g font-size="10.5" text-anchor="middle">
+      <rect x="55" y="78" width="60" height="22" fill="#f1ecfe" stroke="#7048e8"/><text x="85" y="93" fill="#5f3dc4">dir1</text>
+      <rect x="55" y="108" width="48" height="20" fill="#fff" stroke="#3a5bd9"/><text x="79" y="122" fill="#28409b">i(f1)</text>
+      <rect x="110" y="108" width="48" height="20" fill="#fff" stroke="#2f9e44"/><text x="134" y="122" fill="#2b8a3e">f1 data</text>
+      <rect x="55" y="134" width="48" height="20" fill="#fff" stroke="#3a5bd9"/><text x="79" y="148" fill="#28409b">i(f2)</text>
+      <rect x="110" y="134" width="48" height="20" fill="#fff" stroke="#2f9e44"/><text x="134" y="148" fill="#2b8a3e">f2 data</text>
+      <text x="130" y="178" font-size="10" fill="#28409b">파일 inode+data 같은 그룹</text>
+      <text x="130" y="194" font-size="10" fill="#28409b">dir의 파일들도 같은 그룹</text>
+    </g>
+    <!-- dir2 in B (분산) -->
+    <g font-size="10.5" text-anchor="middle">
+      <rect x="285" y="78" width="60" height="22" fill="#f1ecfe" stroke="#7048e8"/><text x="315" y="93" fill="#5f3dc4">dir2</text>
+      <text x="360" y="120" font-size="10" fill="#2b8a3e">새 디렉토리는</text>
+      <text x="360" y="135" font-size="10" fill="#2b8a3e">free inode 많은</text>
+      <text x="360" y="150" font-size="10" fill="#2b8a3e">다른 그룹으로 분산</text>
+    </g>
+    <!-- big file across B,C -->
+    <g font-size="10" text-anchor="middle">
+      <rect x="285" y="166" width="60" height="20" fill="#fde7f3" stroke="#c2255c"/><text x="315" y="180" fill="#a61e4d">big[0..]</text>
+      <rect x="515" y="108" width="60" height="20" fill="#fde7f3" stroke="#c2255c"/><text x="545" y="122" fill="#a61e4d">big[..n]</text>
+      <text x="590" y="150" font-size="10" fill="#b5510a">큰 파일은 chunk로</text>
+      <text x="590" y="165" font-size="10" fill="#b5510a">여러 그룹 분산</text>
+    </g>
+    <line x1="345" y1="176" x2="513" y2="118" stroke="#c2255c" stroke-width="1.6" stroke-dasharray="4 3"/>
+    <text x="360" y="235" text-anchor="middle" font-size="11.5" fill="#46505f">디렉토리(dir1,dir2)는 그룹 간 분산 · 파일 내용은 같은 그룹 집중 · 큰 파일만 예외적으로 분산</text>
+  </svg>
+  <figcaption><b>그림 19-5.</b> 파일의 inode+data와 같은 디렉토리의 파일들은 같은 그룹에 모으고, 디렉토리 자체와 큰 파일은 여러 그룹에 분산해 균형을 맞춘다.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 7. Fragment ============ -->
+<section id="frag">
+  <h2><span class="ic">⑦</span> 해결책 4 — Fragments (큰 block의 internal fragmentation 해소)</h2>
+  <div class="sec-lead">block을 4KB로 키웠더니 작은 파일에서 공간 낭비(internal fragmentation)가 커진다. 그 해법이 fragment.</div>
+
+  <div class="box note"><span class="bl"></span><b>딜레마:</b> bigger block → transfer rate(대역폭)↑. 하지만 block이 클수록 작은 파일이 block을 다 못 채워 <b>internal fragmentation</b>↑. 예: 1KB 파일이 4KB block 하나를 통째 차지하면 3KB 낭비. <b>아이디어는 malloc에서 차용</b> — 큰 chunk를 작은 단위로 쪼개 쓴다.</div>
+
+  <div class="box def"><span class="bl"></span><b>Fragment</b> = 큰 block(4KB or 8KB)을 더 작은 단위로 쪼갠 sub-block. block당 <b>2 / 4 / 8개</b>까지 쪼갤 수 있고, fragment 크기는 <b>파일 시스템 생성 시점에 지정</b>. File↔Block mapping에서 <b>fragment 단위 mapping</b>도 지원.</div>
+
+  <div class="box key"><span class="bl"></span><b>fragment의 동기·규칙:</b> fragment는 <b>작은 파일 또는 파일의 "끝부분(꼬리)"에만</b> 쓰이도록 보장. 그래서 <b>큰 파일은 큰 block으로 빠른 transfer</b>를, <b>작은 파일/꼬리는 fragment로 낮은 공간 낭비</b>를 — 두 마리 토끼를 동시에 잡는다.</div>
+
+  <div class="box prof"><span class="bl"></span>"Block Size를 512B에서 4KB로 늘렸어요. 그러면 자연스럽게 Internal Fragmentation 문제가 커지겠죠. 많은 파일이 작은 파일인데 4KB보다 작으면 상당한 공간 낭비. … 그래서 block을 더 작은 fragment로 2·4·8개까지 나누고, fragment 단위로도 mapping해주는 기능을 추가했어요. 큰 파일은 빠른 전송 속도를, 작은 파일은 낮은 공간 낭비를 동시에 얻는 거죠."</div>
+
+  <figure>
+  <svg viewBox="0 0 720 220" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- without fragment -->
+    <text x="20" y="22" font-size="12.5" font-weight="700" fill="#c92a2a">fragment 없이: 1KB 파일이 4KB block 통째 사용 → 3KB 낭비</text>
+    <rect x="30" y="32" width="240" height="34" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/>
+    <rect x="30" y="32" width="60" height="34" fill="#cdeed5" stroke="#2f9e44"/>
+    <text x="60" y="54" text-anchor="middle" font-size="10.5" fill="#2b8a3e">1KB used</text>
+    <rect x="90" y="32" width="180" height="34" fill="#fdecec" stroke="#e03131" stroke-dasharray="4 3"/>
+    <text x="180" y="54" text-anchor="middle" font-size="10.5" fill="#c92a2a">3KB wasted (internal frag)</text>
+
+    <!-- with fragment -->
+    <text x="20" y="100" font-size="12.5" font-weight="700" fill="#2b8a3e">fragment 사용: 4KB block을 4개 fragment(1KB)로 쪼개 작은 파일·꼬리에 할당</text>
+    <g font-size="10" text-anchor="middle">
+      <rect x="30" y="112" width="60" height="34" fill="#eaf0ff" stroke="#3a5bd9"/><text x="60" y="133" fill="#28409b">file X (1KB)</text>
+      <rect x="90" y="112" width="60" height="34" fill="#fff4e0" stroke="#f08c00"/><text x="120" y="133" fill="#b5510a">file Y tail</text>
+      <rect x="150" y="112" width="60" height="34" fill="#fde7f3" stroke="#c2255c"/><text x="180" y="133" fill="#a61e4d">file Z (1KB)</text>
+      <rect x="210" y="112" width="60" height="34" fill="#f1ecfe" stroke="#7048e8"/><text x="240" y="133" fill="#5f3dc4">file W tail</text>
+    </g>
+    <text x="150" y="166" text-anchor="middle" font-size="10.5" fill="#2b8a3e">한 block(4KB) = 4 fragment, 낭비 거의 없음</text>
+
+    <!-- big file -->
+    <text x="380" y="100" font-size="12.5" font-weight="700" fill="#28409b">큰 파일: 통 block으로 → 빠른 transfer</text>
+    <g font-size="10" text-anchor="middle">
+      <rect x="380" y="112" width="80" height="34" fill="#e8f8ec" stroke="#2f9e44"/><text x="420" y="133" fill="#2b8a3e">4KB</text>
+      <rect x="464" y="112" width="80" height="34" fill="#e8f8ec" stroke="#2f9e44"/><text x="504" y="133" fill="#2b8a3e">4KB</text>
+      <rect x="548" y="112" width="80" height="34" fill="#e8f8ec" stroke="#2f9e44"/><text x="588" y="133" fill="#2b8a3e">4KB</text>
+      <rect x="632" y="112" width="40" height="34" fill="#fff4e0" stroke="#f08c00"/><text x="652" y="133" fill="#b5510a">tail→frag</text>
+    </g>
+    <text x="525" y="166" text-anchor="middle" font-size="10.5" fill="#28409b">본체는 큰 block, 끝부분(꼬리)만 fragment</text>
+    <text x="360" y="200" text-anchor="middle" font-size="11.5" fill="#46505f">규칙: fragment는 작은 파일 또는 파일의 끝부분에만 사용 · 크기는 FS 생성 시 지정 · block당 2/4/8개</text>
+  </svg>
+  <figcaption><b>그림 19-6.</b> 큰 block은 대역폭을, fragment(sub-block)는 작은 파일·꼬리의 공간 효율을 — 동시에 달성. fragment는 작은 파일과 파일 끝부분에만 쓴다.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 8. FS Parameterization ============ -->
+<section id="param">
+  <h2><span class="ic">⑧</span> 해결책 5 — File System Parameterization (회전 고려 interleaving)</h2>
+  <div class="sec-lead">디스크가 "계속 회전한다"는 특성까지 반영. block 배치 순서를 회전 타이밍에 맞춰 띄워 둔다.</div>
+
+  <div class="box def"><span class="bl"></span><b>FS Parameterization</b> = sector→file block mapping 순서를, 디스크의 회전 특성에 맞춰 <b>interleaving</b>(한 칸 건너뛰기)으로 배치하는 기법.</div>
+
+  <div class="box key"><span class="bl"></span><b>문제(왜 필요한가):</b> block 0을 읽고 response를 host로 보낸 뒤 다음 block 1 요청이 도착할 때쯤이면, 디스크가 계속 돌고 있어 <b>block 1이 이미 head를 지나가 버린다</b>. 그러면 한 바퀴(full rotation)를 기다려야 1을 읽는다 — 순차 읽기인데 매 블록마다 1회전 손해.</div>
+
+  <div class="box key"><span class="bl"></span><b>해법:</b> 0 바로 다음에 1을 두지 않고 <b>한 칸 건너뛰어</b> 배치(interleaving). 0을 읽고 response 보낸 뒤 다음 요청이 도착하는 동안 디스크가 회전해 <b>딱 그 타이밍에 1이 head 앞에 오도록</b> 한다 → 회전 대기 없이 바로 읽음.</div>
+
+  <div class="box prof"><span class="bl"></span>"0번을 읽어서 Response를 보내고 다음 1번을 읽자는 Request가 도착했을 땐, 1번이 빙글빙글 돌아가 버려서 이미 지나가 버린 거죠. … 그래서 0 다음에 바로 1이 오지 않고, 하나 건너뛰어서 1이 오게 둬요. 디스크가 회전을 할 텐데 그때 딱 타이밍에 1이 head 앞에 있으면 바로 읽을 수 있죠."</div>
+
+  <div class="box note"><span class="bl"></span><b>완벽하진 않다:</b> 때로는 이게 거꾸로 불필요한 seek를 유발할 수도 있다. 하지만 "디스크는 계속 회전한다"는 awareness를 활용한 대표적 기법이라는 점이 포인트. (현대 드라이브는 geometry를 숨기므로 이 기법의 의미는 줄었다.)</div>
+
+  <figure>
+  <svg viewBox="0 0 720 220" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- naive -->
+    <text x="20" y="22" font-size="12.5" font-weight="700" fill="#c92a2a">순차 배치(0,1,2…): 0 읽고 나면 1이 지나가 버려 1회전 대기</text>
+    <circle cx="130" cy="120" r="70" fill="#f7f9fc" stroke="#94a3b8"/>
+    <g font-size="11" text-anchor="middle" font-weight="700" fill="#1f2733">
+      <text x="130" y="58">0</text><text x="180" y="78">1</text><text x="198" y="125">2</text><text x="180" y="172">3</text>
+      <text x="130" y="190">4</text><text x="80" y="172">5</text><text x="62" y="125">6</text><text x="80" y="78">7</text>
+    </g>
+    <line x1="130" y1="120" x2="130" y2="62" stroke="#e03131" stroke-width="2.5" marker-end="url(#ared)"/>
+    <text x="130" y="135" text-anchor="middle" font-size="10" fill="#e03131">head</text>
+    <text x="130" y="208" text-anchor="middle" font-size="10.5" fill="#c92a2a">0 읽고 1요청 오면 1은 이미 지나감</text>
+
+    <!-- interleaved -->
+    <text x="400" y="22" font-size="12.5" font-weight="700" fill="#2b8a3e">Interleaving(0,_,1,_…): 회전 타이밍에 1이 head 앞</text>
+    <circle cx="510" cy="120" r="70" fill="#f7f9fc" stroke="#2f9e44"/>
+    <g font-size="11" text-anchor="middle" font-weight="700" fill="#1f2733">
+      <text x="510" y="58">0</text><text x="560" y="78">·</text><text x="578" y="125">1</text><text x="560" y="172">·</text>
+      <text x="510" y="190">2</text><text x="460" y="172">·</text><text x="442" y="125">3</text><text x="460" y="78">·</text>
+    </g>
+    <line x1="510" y1="120" x2="510" y2="62" stroke="#2f9e44" stroke-width="2.5" marker-end="url(#ag)"/>
+    <defs><marker id="ag" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <text x="510" y="135" text-anchor="middle" font-size="10" fill="#2b8a3e">head</text>
+    <text x="510" y="208" text-anchor="middle" font-size="10.5" fill="#2b8a3e">0 다음 1을 한 칸 띄워 배치 → 회전 대기 없음</text>
+  </svg>
+  <figcaption><b>그림 19-7.</b> 회전 지연을 피하려고 연속 논리 블록을 물리적으로 한 칸 띄워 배치(interleaving). 디스크가 계속 회전한다는 awareness의 활용.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 9. 부가 기능 + 결과 ============ -->
+<section id="etc">
+  <h2><span class="ic">⑨</span> 부가 기능 & 성능 결과</h2>
+  <div class="sec-lead">FFS는 성능 외에도 사용성 기능을 추가했고, 그 결과 대역폭을 비약적으로 끌어올렸다.</div>
+
+  <h3>FFS의 부가 기능(사용성)</h3>
+  <div class="box note"><span class="bl"></span>FFS는 위의 성능 기법 외에도 여러 사용성 기능을 도입: <b>긴 파일명(long file names)</b>, <b>symbolic link</b>, <b>atomic rename</b>. (단순 고성능 FS를 넘어 현대 FS의 기능적 기반이 됨)</div>
+
+  <h3>성능 결과 (꼭 외울 수치)</h3>
+  <div class="box key"><span class="bl"></span>
+    <ul>
+      <li>Original Unix FS: 디스크 대역폭의 <b>2%</b>(슬라이드 요약은 3~5%, aging 후엔 3%까지 하락; new FS 17.5%였던 것이 몇 주 만에 3%로).</li>
+      <li><b>FFS: 14% ~ 47%</b>로 비약적 향상.</li>
+      <li>단, 파일 시스템이 <b>꽉 차면(utilization↑)</b> disk awareness 효과가 줄어 <b>throughput이 약 절반으로 하락</b>.</li>
+      <li><b>FFS는 Ext2/3/4의 근간</b> — 첫 disk-aware 파일 시스템.</li>
+    </ul>
+  </div>
+
+  <div class="box prof"><span class="bl"></span>"원래 오리지널 유닉스가 2% 정도였다면, 비약적으로 상승해서 디스크 Bandwidth의 <b>14%에서 47%</b> 정도로 향상되었다고 합니다. … 파일 시스템이 꽉 차면 처리량이 절반 정도로 떨어집니다. … 이 FFS는 계속 진화해서 리눅스의 <b>EXT2/3/4</b>의 근간이 됐습니다."</div>
+
+  <div class="box key"><span class="bl"></span><b>FFS 요약 = "first disk-aware FS":</b> ① Cylinder groups ② Bitmaps ③ Replicated superblocks ④ Large blocks(+fragments) ⑤ Smart allocation policies. 이 다섯이 핵심 기여.</div>
+</section>
+
+<!-- ============ 비교표 ============ -->
+<section id="cmp">
+  <h2><span class="ic">⑩</span> Old Unix FS vs FFS 비교표</h2>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>항목</th><th>Original Unix FS</th><th>FFS (Fast File System)</th></tr>
+    <tr><td>레이아웃</td><td>Super Block · Inode List · Data Blocks (한 덩어리)</td><td class="ok">여러 <b>Cylinder/Block Group</b>, 그룹마다 S·IB·DB·Inode·Data</td></tr>
+    <tr><td>Free space 관리</td><td class="no"><b>Free list</b>(linked list, head=super block). 인접성 모름</td><td class="ok"><b>Inode/Data Bitmap</b>. 글로벌 뷰로 연속 free 탐지</td></tr>
+    <tr><td>Block size</td><td class="no">512 byte (sector)</td><td class="ok"><b>4KB(8KB)</b> + 작은 파일용 <b>Fragment</b></td></tr>
+    <tr><td>Locality(inode↔data)</td><td class="no">멀리 흩어짐 → 긴 seek</td><td class="ok">같은 group에 배치 → 짧은 seek</td></tr>
+    <tr><td>Super block</td><td>1개(깨지면 FS 전체 손실)</td><td class="ok">그룹마다 <b>복제(replicated)</b> → 신뢰성</td></tr>
+    <tr><td>디스크 인식</td><td class="no">디스크를 RAM처럼 취급</td><td class="ok"><b>Disk-aware</b>(seek·회전 고려, FS parameterization)</td></tr>
+    <tr><td>디렉토리 배치</td><td>고려 없음</td><td>여러 group으로 <b>분산</b>(free inode 많은 곳)</td></tr>
+    <tr><td>큰 파일</td><td>흩어짐</td><td>chunk로 <b>여러 group 분산</b>(독점 방지)</td></tr>
+    <tr><td>대역폭 활용</td><td class="no"><b>2%</b> (aging 후 3%)</td><td class="ok"><b>14~47%</b> (꽉 차면 절반)</td></tr>
+    <tr><td>부가 기능</td><td>—</td><td class="ok">긴 파일명 · symbolic link · atomic rename</td></tr>
+  </table></div>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[서술·빈출]</b> "왜 Original Unix FS가 디스크 대역폭의 2%만 썼나" → 3원인: ① block too small(512B) ② unorganized freelist(연속 블록 흩어짐 + aging fragmentation) ③ poor locality(inode↔data 멀고, dir 내 inode 흩어져 enumeration 최악). 한 줄 본질: <b>"디스크를 RAM처럼 취급"</b>.</li>
+    <li><b>[서술]</b> Disk Awareness = "<b>연관된 것을 가까운 cylinder에 두어 seek를 줄인다</b>". 인터페이스는 그대로, 내부 구현만 교체.</li>
+    <li><b>[서술]</b> Cylinder group이 seek를 줄이는 원리: head가 조금만 움직여도 같은 그룹 접근 → 연관 블록(inode+data, dir+files)을 같은 그룹에 모아 seek distance↓.</li>
+    <li><b>[매칭]</b> 할당 정책: <b>파일 inode+data=같은 그룹</b> / 같은 디렉토리 파일들=그 디렉토리 그룹 / <b>디렉토리=여러 그룹 분산</b>(free inode 많은 곳) / <b>큰 파일=여러 그룹 분산</b>. "모으기 vs 분산" 헷갈리지 말 것.</li>
+    <li><b>[O/X]</b> Bitmap의 장점 = 글로벌 뷰로 <b>contiguous free block</b>을 찾아 fragmentation 저항. free list는 인접성을 모름. (Original엔 bitmap이 없었고 FFS가 도입)</li>
+    <li><b>[O/X]</b> Fragment = 큰 block(4KB)을 2/4/8개 sub-block으로. <b>작은 파일·파일 꼬리에만</b> 사용. internal fragmentation 해소. 크기는 FS 생성 시 지정.</li>
+    <li><b>[O/X]</b> Super block을 그룹마다 두는 이유 = <b>신뢰성(복제)</b>, 성능 아님.</li>
+    <li><b>[서술]</b> FS Parameterization = 회전 지연 회피용 interleaving(0 다음 1을 한 칸 띄워 배치).</li>
+    <li><b>꼭 외울 수:</b> 대역폭 <b>2% → 14~47%</b> / block <b>512B → 4KB</b> / fragment <b>2,4,8개</b> / 꽉 차면 throughput <b>절반</b> / FFS는 <b>Ext2/3/4</b>의 근간 / 만든 사람 <b>BSD(McKusick 등)</b>.</li>
+    <li><b>함정 모음:</b> ① "Original Unix FS에 inode/data bitmap이 있다" → X(없음, free list). ② "FFS의 super block 복제는 성능 위함" → X(신뢰성). ③ "디렉토리도 같은 그룹에 모은다" → X(분산). ④ "fragment는 큰 파일 본체에 쓴다" → X(작은 파일·꼬리). ⑤ "FFS는 인터페이스를 바꿨다" → X(인터페이스 동일, 구현만 변경).</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">구조 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">Original Unix FS는 <b>Super Block · Inode Bitmap · Data Bitmap · Inode List · Data Blocks</b>로 구성되며, bitmap으로 free space를 관리한다.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> Original Unix FS에는 <b>bitmap이 없다</b>. 구조는 Super Block · Inode List · Data Blocks뿐.</div>
+      <div class="expl"><div class="step"><b>왜</b> free space는 <b>free list</b>(linked list, head는 super block)로 관리했다. inode/data bitmap은 <b>FFS에서 처음 도입</b>되어 지금까지 쓰인다.</div><div class="step"><b>함정</b> 오늘날 FS에 bitmap이 흔하다고 Original에도 있었다고 착각하기 쉽다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">개념 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">FFS는 기존 Original Unix FS와 <b>파일 시스템 인터페이스(API)를 바꿔서</b> 성능을 14~47%로 끌어올렸다.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> <b>인터페이스는 그대로 유지</b>하고 <b>내부 구현(on-disk layout, 할당 정책)만</b> 바꿨다.</div>
+      <div class="expl"><div class="step"><b>왜</b> "Keep the same interface, but change the internal implementation"이 FFS의 설계 원칙. 응용은 수정 없이 그대로 더 빠른 FS를 쓴다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">cylinder group</span><span class="qpts">±4</span></div>
+    <div class="qbody">FFS가 각 cylinder(block) group마다 <b>super block을 복제</b>해 두는 주된 이유는, 여러 head가 동시에 super block을 읽어 <b>성능</b>을 높이기 위함이다.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 성능이 아니라 <b>신뢰성(reliability)</b> 때문이다.</div>
+      <div class="expl"><div class="step"><b>왜</b> super block은 bitmap·inode 테이블 위치 등 핵심 메타데이터를 담아, 하나만 깨져도 FS 전체를 못 쓴다. 그룹마다 <b>replicate</b>해 하나가 깨져도 복구 가능하게 한다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">할당 정책</span><span class="qpts">±4</span></div>
+    <div class="qbody">FFS의 할당 정책은 locality를 위해 <b>모든 것(파일의 inode·data block과 디렉토리)을 같은 cylinder group에 최대한 모으는</b> 것이다.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 파일의 inode+data와 같은 디렉토리 파일들은 모으지만, <b>디렉토리 자체와 큰 파일은 여러 그룹에 분산</b>한다.</div>
+      <div class="expl"><div class="step"><b>왜 디렉토리는 분산</b> 전부 한 그룹에 몰리면 그룹 간 불균형. 새 디렉토리는 <b>allocated dir 적고 free inode 많은</b> 그룹에 배치해 balance.</div><div class="step"><b>왜 큰 파일은 분산</b> 한 파일이 그룹 하나의 data block을 독점하지 못하게 chunk로 나눈다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 5</span><span class="qtype">fragment</span><span class="qpts">±4</span></div>
+    <div class="qbody">FFS의 <b>fragment</b>는 4KB block을 2/4/8개로 쪼갠 sub-block으로, <b>큰 파일의 본체</b>를 저장하는 데 주로 사용되어 transfer rate를 높인다.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> fragment는 <b>작은 파일 또는 파일의 끝부분(꼬리)에만</b> 쓰인다. 큰 파일의 본체는 통 block을 쓴다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 큰 파일은 큰 block으로 <b>빠른 transfer</b>, 작은 파일/꼬리는 fragment로 <b>낮은 공간 낭비(internal frag↓)</b>. 두 목표를 동시에. fragment 크기는 FS 생성 시 지정.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 6</span><span class="qtype">bitmap</span><span class="qpts">±4</span></div>
+    <div class="qbody">Free list 대신 bitmap을 쓰면, 전체 free space를 글로벌하게 보면서 <b>연속된(contiguous) free block</b>을 찾기 쉬워 fragmentation에 강한 할당을 할 수 있다.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-yes">O</span> 맞다.</div>
+      <div class="expl"><div class="step"><b>왜</b> free list는 다음 free block만 가리켜 인접성을 모른다. bitmap은 한 번 읽으면 전체 현황을 보여 연속 공간을 찾기 쉽다. 작아서 메모리에 상주(trade space for time).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 1</span><span class="qtype">why so slow</span><span class="qpts">+8</span></div>
+    <div class="qbody">Original Unix FS가 디스크 최대 대역폭의 <b>약 2%</b>밖에 못 쓴 이유 3가지를 쓰고, 한 문장으로 본질을 요약하라.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span>① <b>Blocks too small</b>(512B sector): head positioning당 적게 읽어 transfer rate 낮고 indirect block 多. ② <b>Unorganized freelist</b>: 연속 파일 블록이 흩어져 순차 접근도 seek, aging으로 fragmentation. ③ <b>Poor locality</b>: inode가 data block에서 멀고, 한 디렉토리의 inode들이 흩어져 enumeration(<code>ls</code>) 성능 최악.</div>
+      <div class="expl"><div class="step"><b>본질</b> "디스크를 RAM처럼(접근 위치 무관하게) 취급"해서 seek/rotation 비용을 무시했기 때문.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 2</span><span class="qtype">disk awareness</span><span class="qpts">+6</span></div>
+    <div class="qbody">FFS의 핵심 아이디어 <b>"Disk Awareness"</b>를 설명하고, cylinder group이 어떻게 seek를 줄이는지 원리를 쓰라.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span>Disk Awareness = FS 구조·할당 정책을 디스크 특성에 맞게 설계해 <b>연관된 것을 가까운 cylinder에 두어 seek를 최소화</b>하는 것. Cylinder group은 인접 cylinder를 묶은 단위로, 같은 그룹 내 데이터는 head가 조금만 움직여도 접근 가능하다. 함께 접근되는 <b>inode+data, 디렉토리+파일</b>을 같은 그룹에 모으면 연속 접근 시 seek distance가 짧아져 성능이 오른다.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 3</span><span class="qtype">FS parameterization</span><span class="qpts">+5</span></div>
+    <div class="qbody"><b>File System Parameterization</b>(interleaving)이 해결하는 문제와 동작 원리를 설명하라.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span>문제: block 0을 읽고 response를 보낸 뒤 block 1 요청이 올 때쯤이면 디스크가 계속 회전해 1이 이미 head를 지나, 1을 읽으려면 한 바퀴를 기다려야 한다(rotational delay). 해법: 0 다음에 1을 바로 두지 않고 <b>한 칸 건너뛰어(interleaving)</b> 배치 → 다음 요청 도착 타이밍에 1이 마침 head 앞에 오도록 해 회전 대기를 없앤다. 단, 완벽하진 않아 때론 불필요한 seek를 유발할 수 있다.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 4</span><span class="qtype">fragment 동기</span><span class="qpts">+5</span></div>
+    <div class="qbody">FFS가 block size를 512B→4KB로 키운 이득과 그로 인한 새 문제, 그리고 fragment로 어떻게 해결했는지 쓰라.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span>큰 block은 한 번에 많이 읽어 <b>transfer rate(대역폭)↑</b>. 그러나 작은 파일이 큰 block을 다 못 채워 <b>internal fragmentation↑</b>(예: 1KB 파일이 4KB block 차지 → 3KB 낭비). 해결: 큰 block을 2/4/8개 <b>fragment(sub-block)</b>로 쪼개 <b>작은 파일·파일 끝부분에만</b> 할당 → 큰 파일은 큰 block으로 빠른 전송, 작은 파일은 fragment로 낮은 낭비를 동시에.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 5</span><span class="qtype">성능·계보</span><span class="qpts">+4</span></div>
+    <div class="qbody">FFS의 성능 향상 수치(대역폭)와, FFS가 가득 찼을 때 일어나는 일, 그리고 FFS가 영향을 준 현대 파일 시스템을 쓰라.</div>
+    <details class="ans"><summary><span>정답 보기</span></summary>
+      <div class="ansbox"><span class="al"></span>대역폭 활용을 Original의 <b>약 2%(3~5%)</b>에서 <b>14~47%</b>로 끌어올렸다. 단, 파일 시스템이 <b>꽉 차면</b> disk awareness 효과가 줄어 throughput이 <b>약 절반</b>으로 떨어진다. FFS는 첫 disk-aware FS로 리눅스의 <b>Ext2/3/4</b>의 근간이 되었다.</div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="18_fs_impl.html"><span class="nl">이전</span><span class="nt">← 18. File System Implementation</span></a>
+  <a href="index.html"><span class="nl">처음</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="20_crash_consistency.html"><span class="nl">다음</span><span class="nt">20. Crash Consistency →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 19. Fast File System (FFS) · 강의 보정 전사 + 슬라이드 종합</div>
+
+</div></body></html>

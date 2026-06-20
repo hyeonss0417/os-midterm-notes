@@ -1,0 +1,521 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>11. Threads & Concurrency | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-thread"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 11 · PA4 핵심 배경</span>
+  <h1>Threads & Concurrency</h1>
+  <div class="sub">프로세스 하나로는 멀티코어를 못 쓴다 — 같은 주소공간을 공유하는 가벼운 실행 흐름, thread</div>
+  <div class="chips"><span>thread = sequence of instructions</span><span>shared address space</span><span>per-thread stack/regs/PC</span><span>pthread</span><span>context switch (TLB flush 無)</span><span>user vs kernel thread</span><span>1:1 · N:1 · M:N</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#motiv">동기</a>
+  <a href="#what">thread란</a>
+  <a href="#addr">주소공간·공유</a>
+  <a href="#cost">생성·전환 비용</a>
+  <a href="#benefit">멀티스레딩 장점</a>
+  <a href="#danger">동시성의 함정</a>
+  <a href="#api">pthread API</a>
+  <a href="#impl">User vs Kernel</a>
+  <a href="#model">1:1·N:1·M:N</a>
+  <a href="#big">Big Picture·OS분류</a>
+  <a href="#pa4">PA4 연결</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li><b>왜 thread인가:</b> 코어 1개 = CPU 1개(PC·SP·register set 1세트). <b>프로세스 하나는 흐름(control flow)이 하나뿐</b>이라 코어 1개밖에 못 쓴다. 프로세스를 더 띄우면 멀티코어는 쓰지만 <b>생성·IPC·context switch(TLB flush)가 모두 비싸다</b>. → "프로세스 내부에서 싸게 동시성을 늘리자" = thread.</li>
+    <li><b>thread = a sequence of instructions(=thread of control)</b>. 한 프로세스 안에 여러 개. <b>thread별 고유물 = thread ID + register set(PC·SP 포함) + stack</b>. <b>공유물 = code · data · heap(= address space 전체) + PID·user/group ID·open fd·cwd</b>.</li>
+    <li><b>process = 컨테이너(static), thread = 실행 단위(dynamic)</b>. 이제 <b>스케줄링 단위가 thread</b>. thread는 프로세스에 종속(혼자 존재 못 함), 프로세스 1개는 thread 여러 개.</li>
+    <li><b>thread switch가 process switch보다 빠른 이유:</b> 주소공간이 같아 <b>page table base(CR3) 전환 X, TLB flush X</b>. (단 register set 저장/복원은 똑같이 한다.)</li>
+    <li><b>장점</b>: 멀티코어 활용 · 프로그램 구조 개선 · throughput(I/O와 computation overlap) · responsiveness(GUI lag 방지) · resource sharing. <b>단점</b>: 동시성은 사람이 추론하기 어렵다 → race condition·synchronization 문제(다음 챕터 lock).</li>
+    <li><b>구현 2가지</b>: kernel-level(모든 thread op이 system call, OS가 관리·범용·무겁) vs user-level(라이브러리가 관리, OS는 thread를 모름, 10~100배 빠름). user-level의 치명적 한계 = <b>"OS can make poor decisions"</b>: 한 thread의 blocking syscall(read)이 <b>프로세스 전체를 block</b> + 멀티코어 활용 불가.</li>
+    <li><b>모델</b>: <b>1:1</b>(=kernel-level, 가장 대중적) · <b>N:1</b>(=user-level) · <b>M:N</b>(절충).</li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① "thread별 고유 vs 공유" 매칭(stack=고유, heap=공유 함정!) ② thread switch가 빠른 이유=TLB flush 없음(O/X) ③ user-level thread에서 read가 전체 process block(poor decision) O/X·서술 ④ kernel-level=system call / user-level=procedure call 구분 ⑤ 1:1=kernel, N:1=user 매칭 ⑥ OS 분류표(주소공간 수 × 주소공간당 thread 수) 빈칸 ⑦ pthread_create/join/exit, mutex 용도 단답.</p>
+</div>
+
+<!-- ============ 1. 동기 ============ -->
+<section id="motiv">
+  <h2><span class="ic">①</span> 동기: 프로세스 하나로는 멀티코어를 못 쓴다</h2>
+  <div class="sec-lead">Concurrency 파트의 출발점 = "기존 프로세스로 부족한가? 왜 thread·lock이 필요한가?"</div>
+
+  <div class="box key"><span class="bl"></span><b>멀티코어란?</b> 코어 1개 = 우리가 그동안 배운 <b>CPU 1개</b>. 코어 하나 안에는 <b>program counter(=instruction pointer), stack pointer, general-purpose register들</b>이 한 세트씩 있다. 즉 <b>코어 하나 = 하나의 sequence of instructions를 처리</b>. 쿼드코어면 이런 코어가 4개.</div>
+
+  <div class="box prof"><span class="bl"></span>"여러분 프로그램은 main 함수부터 명령어가 쭉 실행되죠. 그 <b>하나의 실행 시퀀스 = control flow = context</b>는, 멀티스레드로 짜지 않았다면 프로그램에 <b>딱 하나</b>밖에 없어요. 이 흐름 하나는 하나의 CPU·하나의 register set에서만 돕니다. 이 명령어들을 담는 abstraction을 우리가 <b>프로세스</b>라고 제시해 왔던 거예요."</div>
+
+  <div class="box note"><span class="bl"></span><b>핵심 결론:</b> 프로세스 하나만 쓰면 흐름이 하나라서 <b>코어 1개밖에 못 쓴다</b>. 쿼드코어에서 프로세스 하나 돌리면 나머지 3개 코어는 놀고 있다. → 코어를 다 쓰려면? "프로세스를 더 띄우면 된다." 맞다, 하지만…</div>
+
+  <h3>왜 멀티코어를 쓰는가 — 클럭을 못 올려서</h3>
+  <div class="box prof"><span class="bl"></span>"CPU 만드는 사람들의 목적은 성능 향상. <b>옛날엔 쉬웠어요. clock frequency(Hz)만 높이면 됐죠.</b> 명령어 하나 실행 시간 ≈ 1/clock frequency. 2000년대까지는 클럭만 올려도 자연히 빨라졌어요. 그런데 <b>어느 시점부터 클럭을 무작정 올리는 게 불가능</b>해졌고, 그래서 CPU 하나에 <b>코어를 여러 개</b> 넣어 성능을 올리는 방향으로 전환했어요. (요즘 데스크탑 ≈ 3~4GHz, 터보 부스트 5GHz)"</div>
+
+  <h3>프로세스 여러 개의 한계 — 그래서 thread</h3>
+  <p>코어를 다 쓰려고 "프로세스를 여러 개 띄우면" 멀티코어는 활용된다. 하지만 <b>하나의 목적을 위해 여러 프로세스가 협력하게 짜는 것은 매우 어렵고 비싸다.</b></p>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>프로세스 방식의 비용</th><th>이유</th></tr>
+    <tr><td class="no">협력 프로그래밍이 어렵다</td><td>예: 큰 matrix multiplication을 4조각으로 나눠 처리하려면 서로 <b>데이터를 share</b>해야 함. 그런데 프로세스는 <b>protection boundary</b>로 격리돼 있어 그 사이를 넘나들기 어렵다(IPC가 있지만 비싸다).</td></tr>
+    <tr><td class="no">프로세스 생성이 비싸다</td><td>PCB·page table 생성, address space 복제(fork 시 전체 카피), data structure 초기화 등 <b>할 일이 많다</b>.</td></tr>
+    <tr><td class="no">communication overhead 큼</td><td>IPC(inter-process communication) 비용이 크다.</td></tr>
+    <tr><td class="no">context switch가 비싸다</td><td>프로세스 전환 시 <b>TLB flush</b>(최신 아키텍처는 PID 태깅으로 회피하기도 하나, 그렇지 않으면 flush 필요).</td></tr>
+  </table></div>
+  <div class="box key"><span class="bl"></span>슬라이드 Motivation 한 줄: <b>"How can we increase concurrency within a process cheaply?"</b> — 프로세스 내부에서 <b>싸게</b> 동시성을 늘리는 방법 = <b>thread</b>.</div>
+</section>
+
+<!-- ============ 2. thread란 ============ -->
+<section id="what">
+  <h2><span class="ic">②</span> Thread란 무엇인가</h2>
+  <div class="sec-lead">사실 이미 배운 것 — 프로세스 안에 있던 그 "하나의 흐름".</div>
+
+  <div class="box def"><span class="bl"></span><b>Thread</b> = <b>a thread of control = a sequence of instructions being executed in a program</b>. main부터 명령어가 쭉 실행되는 그 "실(thread) 같은 흐름". 기존 프로세스는 그 안에 <b>thread가 1개</b> 있던 것이고, 멀티스레드는 한 프로세스 안에 <b>thread를 여러 개</b> 두는 것.</div>
+
+  <div class="box prof"><span class="bl"></span>"이번 챕터부터는 <b>프로세스에서 thread의 개념을 따로 분리</b>해야 합니다. 프로세스 = 메모리/주소공간(address space). thread = register set·PC·SP·stack 등 <b>실행에 관련된 정보</b>. 프로세스에서 <b>실행에 관련된 것만 떼어낸 게 thread</b>예요."</div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif">
+    <!-- single thread process -->
+    <rect x="30" y="40" width="200" height="180" rx="8" fill="#f1ecfe" stroke="#7048e8" stroke-width="2"/>
+    <text x="130" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#5f3dc4">전통적 프로세스 = thread 1개</text>
+    <g font-size="11.5" fill="#1f2733" text-anchor="middle">
+      <rect x="45" y="55" width="170" height="22" fill="#fff" stroke="#94a3b8"/><text x="130" y="70">code / data / heap</text>
+      <rect x="45" y="82" width="170" height="22" fill="#fff" stroke="#94a3b8"/><text x="130" y="97">(address space)</text>
+    </g>
+    <line x1="130" y1="115" x2="130" y2="205" stroke="#e8590c" stroke-width="2.5"/>
+    <circle cx="130" cy="120" r="6" fill="#e8590c"/><text x="160" y="124" font-size="11" fill="#e8590c">main</text>
+    <text x="138" y="165" font-size="10.5" fill="#46505f" transform="rotate(90 138 165)">하나의 control flow</text>
+    <!-- multithreaded process -->
+    <rect x="300" y="40" width="390" height="180" rx="8" fill="#f1ecfe" stroke="#7048e8" stroke-width="2"/>
+    <text x="495" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#5f3dc4">멀티스레드 프로세스 = thread 여러 개</text>
+    <g font-size="11.5" fill="#1f2733" text-anchor="middle">
+      <rect x="315" y="55" width="360" height="22" fill="#fff" stroke="#94a3b8"/><text x="495" y="70">공유: code / data / heap (같은 address space)</text>
+    </g>
+    <g>
+      <line x1="370" y1="92" x2="370" y2="205" stroke="#2f9e44" stroke-width="2.5"/><circle cx="370" cy="97" r="6" fill="#2f9e44"/><text x="370" y="220" text-anchor="middle" font-size="10" fill="#2f9e44">T1</text>
+      <line x1="495" y1="92" x2="495" y2="205" stroke="#1971c2" stroke-width="2.5"/><circle cx="495" cy="97" r="6" fill="#1971c2"/><text x="495" y="220" text-anchor="middle" font-size="10" fill="#1971c2">T2</text>
+      <line x1="620" y1="92" x2="620" y2="205" stroke="#e8590c" stroke-width="2.5"/><circle cx="620" cy="97" r="6" fill="#e8590c"/><text x="620" y="220" text-anchor="middle" font-size="10" fill="#e8590c">T3</text>
+    </g>
+    <text x="495" y="150" text-anchor="middle" font-size="10.5" fill="#46505f">각 thread = 자기 PC·SP·register·stack을 가진 별도 흐름</text>
+  </svg>
+  <figcaption><b>그림 11-1.</b> 프로세스(주소공간) 안에 실행 흐름(thread)을 여러 개 둔다. 코어가 여럿이면 thread를 코어에 하나씩 배정해 <b>프로세스 하나로도 멀티코어를 활용</b>할 수 있다.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 3. 주소공간·공유 ============ -->
+<section id="addr">
+  <h2><span class="ic">③</span> Address Space with Threads — 무엇을 공유하고 무엇이 고유한가</h2>
+  <div class="sec-lead">매칭 단골! "thread별 고유"와 "thread 간 공유"를 정확히.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <text x="360" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#5f3dc4">하나의 Address Space (프로세스)</text>
+    <!-- shared region -->
+    <rect x="220" y="40" width="280" height="40" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.6"/><text x="360" y="65" text-anchor="middle" font-weight="700" fill="#2b8a3e">Code (공유)</text>
+    <rect x="220" y="82" width="280" height="40" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.6"/><text x="360" y="107" text-anchor="middle" font-weight="700" fill="#2b8a3e">Data (공유)</text>
+    <rect x="220" y="124" width="280" height="44" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.6"/><text x="360" y="151" text-anchor="middle" font-weight="700" fill="#2b8a3e">Heap (공유!)</text>
+    <!-- per-thread stacks -->
+    <rect x="220" y="180" width="86" height="36" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/><text x="263" y="202" text-anchor="middle" fill="#b5510a">Stack T1</text>
+    <rect x="317" y="180" width="86" height="36" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/><text x="360" y="202" text-anchor="middle" fill="#b5510a">Stack T2</text>
+    <rect x="414" y="180" width="86" height="36" fill="#fff4e0" stroke="#f08c00" stroke-width="1.6"/><text x="457" y="202" text-anchor="middle" fill="#b5510a">Stack T3</text>
+    <text x="360" y="234" text-anchor="middle" font-size="11" fill="#b5510a">↑ stack은 thread마다 따로 (고유)</text>
+    <!-- registers per thread -->
+    <g font-size="11">
+      <rect x="20" y="40" width="180" height="40" fill="#eaf0ff" stroke="#3a5bd9"/><text x="110" y="58" text-anchor="middle" fill="#28409b">PC(T1) · SP(T1) · regs(T1)</text><text x="110" y="73" text-anchor="middle" fill="#46505f" font-size="10">thread별 고유</text>
+      <rect x="20" y="86" width="180" height="40" fill="#eaf0ff" stroke="#3a5bd9"/><text x="110" y="104" text-anchor="middle" fill="#28409b">PC(T2) · SP(T2) · regs(T2)</text>
+      <rect x="20" y="132" width="180" height="40" fill="#eaf0ff" stroke="#3a5bd9"/><text x="110" y="150" text-anchor="middle" fill="#28409b">PC(T3) · SP(T3) · regs(T3)</text>
+    </g>
+    <text x="110" y="200" text-anchor="middle" font-size="11" font-weight="700" fill="#28409b">+ 각 thread = 고유 Thread ID</text>
+    <text x="360" y="270" text-anchor="middle" font-size="11.5" fill="#c92a2a" font-weight="700">⚠ No protection among threads — 서로 메모리를 다 들여다본다(의도된 설계)</text>
+  </svg>
+  <figcaption><b>그림 11-2.</b> thread는 PC·SP·register들이 자기 위치를 가리켜 같은 code를 share하되 각자 다른 명령어를 실행한다. <b>code·data·heap은 공유, stack과 register set·thread ID는 thread별 고유.</b></figcaption>
+  </figure>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>thread별 <b>고유</b> (private)</th><th>thread 간 <b>공유</b> (shared)</th></tr>
+    <tr><td class="ok">Thread ID</td><td>Code (text)</td></tr>
+    <tr><td class="ok">register set (PC·SP 포함)</td><td>Data (global)</td></tr>
+    <tr><td class="ok"><b>Stack</b> (thread마다 하나씩)</td><td class="no"><b>Heap</b> (← 함정! 공유다)</td></tr>
+    <tr><td>—</td><td>PID · address space · user/group ID · open file descriptor · current working directory</td></tr>
+  </table></div>
+
+  <div class="box prof"><span class="bl"></span>"<b>왜 stack은 thread별로 줄까요?</b> 함수 호출/지역변수 같은 실행 흐름의 상태를 stack으로 관리하잖아요. thread는 <b>각자의 흐름</b>을 따로 이어가니까 그걸 보관할 stack을 각자 가져야 해요. 대신 code·data·<b>heap까지도</b> thread들이 공유합니다."</div>
+
+  <div class="box ex"><span class="bl"></span><b>pthread_create처럼 fork와 닮은 점:</b> main이 실행되다 <code>pthread_create</code>를 만나는 순간 새 thread가 생겨 인자로 받은 함수(예: <code>hello</code>)부터 실행한다. "마치 fork처럼" 그 순간부터 두 thread가 concurrent하게 돈다. 단 fork와 달리 <b>새 주소공간을 만들지 않고 기존 프로세스의 주소공간을 공유</b>한다.</div>
+
+  <div class="box note"><span class="bl"></span><b>Q: thread가 수만 개면 stack 메모리가 부족하지 않나?</b> 교수님: 심각하게 볼 문제 아님. 64bit 주소공간은 <b>64 EB(엑사바이트)</b>로 어마어마하게 크다. 현실에선 <b>stack max 크기를 미리 정해두고(설정 가능)</b> 쓴다 — 더 쓸 것 같으면 처음에 키워서 실행.</div>
+</section>
+
+<!-- ============ 4. 생성·전환 비용 ============ -->
+<section id="cost">
+  <h2><span class="ic">④</span> 생성·전환 비용: thread가 왜 가벼운가</h2>
+  <div class="sec-lead">슬라이드 질문: "Which one is faster? — process creation vs thread creation / process switch vs thread switch"</div>
+
+  <figure>
+  <svg viewBox="0 0 720 280" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- process switch -->
+    <text x="180" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#c92a2a">Process Switch (무겁다)</text>
+    <rect x="40" y="40" width="280" height="200" rx="8" fill="#fdecec" stroke="#e03131" stroke-width="1.6"/>
+    <g font-size="11.5" fill="#1f2733">
+      <rect x="60" y="58" width="240" height="26" fill="#fff" stroke="#c92a2a"/><text x="180" y="75" text-anchor="middle">① register set 저장/복원</text>
+      <rect x="60" y="90" width="240" height="26" fill="#fff" stroke="#c92a2a"/><text x="180" y="107" text-anchor="middle">② page table base(CR3) 전환</text>
+      <rect x="60" y="122" width="240" height="26" fill="#ffe3e3" stroke="#c92a2a"/><text x="180" y="139" text-anchor="middle" font-weight="700" fill="#c92a2a">③ TLB flush ★ (비쌈)</text>
+      <rect x="60" y="154" width="240" height="26" fill="#fff" stroke="#c92a2a"/><text x="180" y="171" text-anchor="middle">→ 주소공간이 바뀌므로</text>
+    </g>
+    <text x="180" y="210" text-anchor="middle" font-size="11" fill="#c92a2a">(PID 태깅 TLB면 flush 회피 가능)</text>
+    <!-- thread switch -->
+    <text x="540" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#2b8a3e">Thread Switch — 같은 프로세스 내 (가볍다)</text>
+    <rect x="400" y="40" width="280" height="200" rx="8" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.6"/>
+    <g font-size="11.5" fill="#1f2733">
+      <rect x="420" y="58" width="240" height="26" fill="#fff" stroke="#2f9e44"/><text x="540" y="75" text-anchor="middle">① register set 저장/복원 (동일)</text>
+      <rect x="420" y="90" width="240" height="26" fill="#ebfbee" stroke="#2f9e44"/><text x="540" y="107" text-anchor="middle" fill="#2b8a3e">② CR3 전환 불필요 ✓</text>
+      <rect x="420" y="122" width="240" height="26" fill="#ebfbee" stroke="#2f9e44"/><text x="540" y="139" text-anchor="middle" font-weight="700" fill="#2b8a3e">③ TLB flush 불필요 ✓</text>
+      <rect x="420" y="154" width="240" height="26" fill="#fff" stroke="#2f9e44"/><text x="540" y="171" text-anchor="middle">주소공간 그대로(같은 VM)</text>
+    </g>
+    <text x="540" y="210" text-anchor="middle" font-size="11" fill="#2b8a3e">→ 바꿀 게 적다 = 빠르다</text>
+  </svg>
+  <figcaption><b>그림 11-3.</b> <b>같은 프로세스 내</b> thread switch는 주소공간(virtual memory)이 그대로라 <b>page table base register 전환·TLB flush가 불필요</b>. register set 저장/복원은 양쪽 모두 한다.</figcaption>
+  </figure>
+
+  <div class="box key"><span class="bl"></span><b>thread switch가 빠른 핵심 이유 = TLB flush를 안 해도 된다.</b> 같은 프로세스 내 thread 전환은 virtual memory가 그대로라 page table base register를 바꿀 필요도, TLB를 비울 필요도 없다. <b>단, 현재 instruction pointer·register set 저장/복원은 thread switch에서도 똑같이 한다</b>(이건 안 한다고 하면 함정).</div>
+
+  <div class="box prof"><span class="bl"></span>"thread 사이 데이터 공유가 훨씬 가벼워져요. 주소공간이 같으니 그냥 <b>메모리(heap)를 통해 공유</b>합니다. 이쪽 thread가 heap에 쓰면 저쪽 thread가 바로 읽어요. 그래서 <b>프로세스 = static한 entity(컨테이너), thread = dynamic한 entity(실행 단위)</b>. 스케줄링 단위도 프로세스에서 <b>thread</b>로 바뀝니다."</div>
+</section>
+
+<!-- ============ 5. 멀티스레딩 장점 ============ -->
+<section id="benefit">
+  <h2><span class="ic">⑤</span> Benefits of Multi-threading</h2>
+  <div class="sec-lead">"Creating concurrency is cheap" 외에 4가지 효과.</div>
+
+  <div class="grid2">
+    <div class="box def"><span class="bl"></span><b>① 프로그램 구조 개선</b><br>큰 작업을 여러 cooperative thread로 나눠 처리(예: matrix multiplication 분할).</div>
+    <div class="box def"><span class="bl"></span><b>② Throughput — I/O와 computation overlap</b><br>I/O와 CPU는 동시에 동작 가능. thread 둘에 "넌 I/O, 넌 computation" 역할을 주면 자연히 overlap → 처리량↑.</div>
+    <div class="box def"><span class="bl"></span><b>③ Responsiveness</b><br>concurrent event 처리에 thread를 분배 → 반응성↑ (예: web server, GUI).</div>
+    <div class="box def"><span class="bl"></span><b>④ Resource sharing + 멀티코어 활용</b><br>프로세스와 달리 메모리를 공유해 공간 효율↑, 병렬 프로그램 구축 가능.</div>
+  </div>
+
+  <div class="box prof"><span class="bl"></span><b>(throughput) 단일 코어에서도 효과:</b> "thread가 반드시 다른 코어에서 돌아야 도움이 되는 건 아니에요. <b>한 코어에서 interleaving</b>해 돌려도 됩니다. 한 thread는 read·read·read만 하고(I/O bound), 다른 thread는 덧셈·곱셈만 한다면(compute bound), 스케줄러에서 배운 것처럼 I/O bound가 I/O를 요청하고 기다리는 동안 compute bound가 CPU를 써서 — <b>overlapping computation with I/O</b> — throughput이 좋아져요."</div>
+
+  <div class="box prof"><span class="bl"></span><b>(responsiveness) GUI lagging 예시:</b> "GUI 프로그램은 보통 <b>입력 처리 전용 thread</b>가 따로 있어요. 마우스·키보드 클릭에 바로 반응하도록. 이 input thread가 CPU를 못 받으면 클릭에 즉시 응답 못 해서 — 이게 이른바 <b>'렉 걸렸다(lagging)'</b>는 답답함이에요. 그래서 입력 핸들링 thread를 따로 aside해 응답성을 높입니다."</div>
+
+  <div class="box note"><span class="bl"></span><b>그림 읽는 법(교수 강조):</b> 앞으로 thread를 여러 개 그리지만, "이 thread가 어떤 코어에 assign됐다"는 뜻은 아니다. <b>코어 배정은 CPU 스케줄러가 알아서</b> 한다. 그림은 단지 프로세스에 thread가 더 있음을 표현할 뿐.</div>
+</section>
+
+<!-- ============ 6. 동시성의 함정 ============ -->
+<section id="danger">
+  <h2><span class="ic">⑥</span> thread의 단점 — 동시성은 다루기 어렵다</h2>
+  <div class="sec-lead">"세상에 장점만 있는 건 없다." 다음 챕터(lock·동기화)로 이어지는 다리.</div>
+
+  <div class="box prof"><span class="bl"></span>"단점은 <b>동시에 동작하는 걸 사람이 추론하기 어렵다</b>는 것. (참고로 thread 간 protection이 없는 건 단점이 아니라 <b>의도한 설계</b>입니다.) thread들은 동시에 돌지만 <b>미묘하게 타이밍이 달라질 수 있어요.</b> 그래서 서로의 상황을 맞춰 주는 게 필요한데 이걸 <b>synchronization(동기화)</b>이라 합니다 — 생각보다 어려워요. (자세한 건 다음 시간 lock에서.)"</div>
+
+  <div class="box confuse"><span class="bl"></span><b>왜 어려운가(미리보기):</b> 여러 thread가 heap의 같은 데이터를 동시에 읽고 쓰면(예: 공유 counter 증가), 인터리빙 순서에 따라 결과가 달라지는 <b>race condition</b>이 생긴다. 결국 협력적 프로세스에서 보던 공유자원 문제와 원인이 같아진다. 해결책이 다음 챕터의 <b>lock / mutex / condition variable</b>.</div>
+
+  <div class="box ex"><span class="bl"></span><b>역사 토막(교수):</b> thread가 등장 후 부실하게 다뤄지면서 사람들이 회의를 느껴 다시 single-thread + <b>event-driven</b> 시스템을 선호하기도 했다. 옛 컴퓨터는 메모리가 적어 thread를 막 만들면 메모리 소모가 고민거리였고, "thread 몇 개 만들지·놀고 있는 thread" 같은 관리 부담도 있었다. 90년대엔 "thread vs async task(비동기)" 논쟁이 한참 있었다.</div>
+</section>
+
+<!-- ============ 7. pthread API ============ -->
+<section id="api">
+  <h2><span class="ic">⑦</span> Thread Interface — Pthreads (POSIX Threads)</h2>
+  <div class="sec-lead">thread 생성·관리·동기화의 표준 API. POSIX = OS 표준(IEEE 1003.1c).</div>
+
+  <div class="box def"><span class="bl"></span><b>Pthreads</b> = thread 생성·동기화를 위한 <b>POSIX 표준 API</b>. API는 <b>동작(behavior)을 규정</b>하고 구현은 라이브러리에 맡긴다. Unix 계열(Linux, macOS, Solaris, *BSD)에서 공통. <b>Windows는 자체 Thread API</b>(Win32/Win64)를 쓰지만 역할은 대동소이.</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>분류</th><th>함수</th><th>역할</th></tr>
+    <tr><td rowspan="3">생성·종료 (1)</td><td><code>pthread_create(&amp;tid, attr, start_routine, arg)</code></td><td>새 thread 생성, <b>start_routine 함수부터 실행</b> (arg를 전달). "마치 fork처럼"</td></tr>
+    <tr><td><code>pthread_exit(retval)</code></td><td>thread <b>스스로 종료</b> (프로세스의 <code>exit</code>에 대응)</td></tr>
+    <tr><td><code>pthread_join(tid, &amp;ret)</code></td><td>특정 tid thread가 <b>끝나길 기다림</b> (프로세스의 <code>wait</code>에 대응)</td></tr>
+    <tr><td rowspan="2">Mutex (2)</td><td><code>pthread_mutex_init / destroy</code></td><td>mutex(=lock) 생성/삭제 (부수적)</td></tr>
+    <tr><td><code>pthread_mutex_lock / unlock</code> ★</td><td>lock 걸기/풀기 — <b>핵심(다음 챕터에서 자세히)</b></td></tr>
+    <tr><td rowspan="2">Condition var (3)</td><td><code>pthread_cond_init / destroy</code></td><td>condition variable 생성/삭제</td></tr>
+    <tr><td><code>pthread_cond_wait / signal / broadcast</code> ★</td><td>조건 대기·깨우기·전체 깨우기 — <b>핵심(다음 챕터)</b></td></tr>
+  </table></div>
+
+  <figure>
+  <svg viewBox="0 0 720 200" xmlns="http://www.w3.org/2000/svg" font-family="ui-monospace,monospace" font-size="12">
+    <rect x="20" y="20" width="680" height="160" rx="6" fill="#f7f9fc" stroke="#94a3b8"/>
+    <g fill="#1f2733">
+      <text x="36" y="44">#include &lt;pthread.h&gt;</text>
+      <text x="36" y="66">void *hello(void *arg) { printf("hello, world\n"); ... }</text>
+      <text x="36" y="96" font-family="-apple-system,sans-serif" fill="#46505f">int main() {</text>
+      <text x="56" y="118">pthread_t tid;</text>
+      <text x="56" y="140" fill="#c92a2a" font-weight="700">pthread_create(&amp;tid, NULL, hello, NULL);  // ← 여기서 새 thread 생성</text>
+      <text x="56" y="162">printf("hello from main thread\n");  // main thread는 계속 진행</text>
+    </g>
+  </svg>
+  <figcaption><b>그림 11-4.</b> <code>pthread_create</code> 시점에 새 thread가 생겨 <code>hello</code>부터 실행되고, main thread는 이어서 자기 코드를 계속 실행 → 두 thread가 concurrent.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 8. User vs Kernel ============ -->
+<section id="impl">
+  <h2><span class="ic">⑧</span> Thread 구현 — Kernel-level vs. User-level</h2>
+  <div class="sec-lead">"How to implement thread?" 구현 위치에 따라 두 갈래.</div>
+
+  <h3>Kernel-level Threads</h3>
+  <div class="box def"><span class="bl"></span><b>Kernel-level thread</b> = thread 생성·관리·스케줄링을 <b>전부 OS(커널)가</b> 한다. 그래서 <b>모든 thread operation이 system call</b>로 구현된다. 커널 안에 process table(PCB)과 별도로 <b>thread table</b>이 있어 개별 thread를 관리한다. 프로세스 생성보다는 싸다.</div>
+  <div class="box prof"><span class="bl"></span>"질문: kernel-level thread에서 <b>thread 생성 함수는 system call일까요?</b> — 맞아요, <b>system call</b>입니다. 관리를 다 커널이 하니까."</div>
+  <div class="box trap"><span class="bl"></span><b>Kernel-level thread의 한계:</b>
+    <ul>
+      <li>여전히 비쌀 수 있다 — <b>모든 thread op이 system call</b>(커널 진입 비용).</li>
+      <li>커널이 thread마다 상태를 유지 → <b>동시 thread 개수에 제한</b>이 걸릴 수 있다.</li>
+      <li>thread가 많아져도 잘 동작(scale)해야 한다(최근 OS 연구의 핵심 주제).</li>
+      <li>모든 언어/runtime(Java·C·C++·Go·Python·Ruby…)을 지원해야 하므로 <b>범용적(general)</b>이어야 함 → 예외 케이스가 많아 무겁다.</li>
+    </ul>
+  </div>
+
+  <h3>User-level Threads</h3>
+  <div class="box def"><span class="bl"></span><b>User-level thread</b> = thread 생성·관리를 <b>전부 user space(라이브러리)</b>에서. 라이브러리를 linking만 하면 됨. <b>OS는 thread의 존재를 모른다.</b> thread operation이 system call이 아니라 <b>procedure call</b>이라서 <b>kernel-level보다 10~100배 빠르다</b>(생성·lock·context switch 속도). Portable·tunable.</div>
+  <div class="box key"><span class="bl"></span><b>핵심 대비:</b> kernel-level thread op = <b>system call</b> / user-level thread op = <b>procedure call</b>. user-level은 커널이 thread를 모르므로 process table에 entry는 (프로세스 수)만큼만 있고, 프로세스 내부의 runtime library가 thread를 관리한다.</div>
+
+  <div class="box trap"><span class="bl"></span><b>User-level thread의 한계(시험 핵심):</b>
+    <ul>
+      <li>보통 <b>non-preemptive scheduling</b>에 의존(thread 간 선점 어려움; Unix signal로 흉내 가능하나 복잡·느림).</li>
+      <li><b>"OS can make poor decisions"</b> — OS가 thread를 모르므로: idle thread만 있는 프로세스를 스케줄, <b>한 thread의 I/O로 프로세스 전체 block</b>, lock 쥔 thread가 든 프로세스를 unschedule 등.</li>
+      <li>모든 blocking system call을 라이브러리가 <b>non-blocking call로 흉내</b>내야 함(커널-매니저 협력 필요).</li>
+      <li><b>멀티코어를 활용할 수 없다</b> — OS가 thread를 모른 채 프로세스 단위로만 스케줄하므로 코어를 thread별로 배정하지 못함.</li>
+    </ul>
+  </div>
+
+  <div class="box prof"><span class="bl"></span><b>"OS can make poor decisions" 대표 예시 — read가 전체 프로세스를 block:</b><br>
+  "프로세스 안에 user-level thread가 3개 있다고 하자. 그중 한 thread가 disk에서 데이터를 읽으려고 <b>read를 호출</b>했어요. read는 <b>system call</b>이죠(I/O니까). 그런데 데이터가 아직 없으니 OS가 <b>'너 block돼야겠네' 하고 이 프로세스를 block</b>시켜요. 황당하죠 — 나머지 두 thread는 여전히 run할 수 있는데! OS는 그 thread들의 존재를 <b>모르니까</b>, read 호출한 프로세스를 block시키는 게 그 입장에선 당연한 거예요. 그래서 thread의 존재를 모르고 내리는 <b>poor decision</b>입니다."</div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <rect x="40" y="40" width="300" height="180" rx="8" fill="#f1ecfe" stroke="#7048e8" stroke-width="2"/>
+    <text x="190" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#5f3dc4">Process (user-level threads)</text>
+    <circle cx="110" cy="90" r="22" fill="#fdecec" stroke="#e03131"/><text x="110" y="86" text-anchor="middle" font-size="11">T3</text><text x="110" y="100" text-anchor="middle" font-size="9" fill="#c92a2a">read()</text>
+    <circle cx="190" cy="90" r="22" fill="#e8f8ec" stroke="#2f9e44"/><text x="190" y="86" text-anchor="middle" font-size="11">T1</text><text x="190" y="100" text-anchor="middle" font-size="9" fill="#2b8a3e">runnable</text>
+    <circle cx="270" cy="90" r="22" fill="#e8f8ec" stroke="#2f9e44"/><text x="270" y="86" text-anchor="middle" font-size="11">T2</text><text x="270" y="100" text-anchor="middle" font-size="9" fill="#2b8a3e">runnable</text>
+    <text x="190" y="150" text-anchor="middle" font-size="11" fill="#46505f">runtime library가 T1·T2·T3 관리</text>
+    <text x="190" y="170" text-anchor="middle" font-size="11" fill="#46505f">(OS는 이 셋을 모름)</text>
+    <!-- arrow to kernel -->
+    <line x1="110" y1="115" x2="110" y2="205" stroke="#e03131" stroke-width="2.5" marker-end="url(#kb)"/>
+    <defs><marker id="kb" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#e03131"/></marker></defs>
+    <rect x="40" y="208" width="300" height="0.1"/>
+    <!-- kernel decision -->
+    <rect x="400" y="60" width="290" height="130" rx="8" fill="#fff4e0" stroke="#f08c00" stroke-width="2"/>
+    <text x="545" y="50" text-anchor="middle" font-size="13" font-weight="700" fill="#b5510a">OS Kernel</text>
+    <text x="545" y="90" text-anchor="middle" font-size="12" fill="#1f2733">"read 데이터 아직 없음</text>
+    <text x="545" y="110" text-anchor="middle" font-size="12" font-weight="700" fill="#c92a2a">→ 이 프로세스 통째로 block!"</text>
+    <text x="545" y="140" text-anchor="middle" font-size="11" fill="#46505f">T1·T2가 runnable인 걸 모름</text>
+    <text x="545" y="160" text-anchor="middle" font-size="11.5" font-weight="700" fill="#c92a2a">= poor decision</text>
+    <line x1="345" y1="120" x2="398" y2="120" stroke="#46505f" stroke-width="1.6" marker-end="url(#kb)"/>
+  </svg>
+  <figcaption><b>그림 11-5.</b> user-level thread T3의 blocking <code>read</code> system call이 <b>프로세스 전체를 block</b> → runnable한 T1·T2도 멈춘다. 해결 아이디어: <b>read를 non-blocking system call로</b> 바꿔 sleep하지 않고 user space로 복귀시키면 다른 thread를 돌릴 수 있다.</figcaption>
+  </figure>
+  <div class="box tip"><span class="bl"></span><b>한계 개선 아이디어(슬라이드 4개):</b> ① blocking syscall을 <b>non-blocking</b>으로 흉내 ② idle thread뿐인 프로세스는 코어 반납(yield) ③ 멀티코어 활용 위해 프로세스에 추가 코어 배정 ④ 커널-thread매니저 협력. (현대 OS엔 대부분 장착됨 — advanced topic.)</div>
+</section>
+
+<!-- ============ 9. 모델 ============ -->
+<section id="model">
+  <h2><span class="ic">⑨</span> Threading Models — 1:1 · N:1 · M:N</h2>
+  <div class="sec-lead">user-level thread와 kernel thread의 매핑 방식. 기술사 시험 단골이라 교수가 일부러 포함.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 240" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- 1:1 -->
+    <text x="120" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#28409b">One-to-One (1:1)</text>
+    <g><circle cx="60" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/><circle cx="120" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/><circle cx="180" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/></g>
+    <g><circle cx="60" cy="150" r="14" fill="#fff4e0" stroke="#f08c00"/><text x="60" y="154" text-anchor="middle" font-size="10">k</text><circle cx="120" cy="150" r="14" fill="#fff4e0" stroke="#f08c00"/><text x="120" y="154" text-anchor="middle" font-size="10">k</text><circle cx="180" cy="150" r="14" fill="#fff4e0" stroke="#f08c00"/><text x="180" y="154" text-anchor="middle" font-size="10">k</text></g>
+    <line x1="60" y1="74" x2="60" y2="136" stroke="#94a3b8"/><line x1="120" y1="74" x2="120" y2="136" stroke="#94a3b8"/><line x1="180" y1="74" x2="180" y2="136" stroke="#94a3b8"/>
+    <text x="120" y="190" text-anchor="middle" font-size="10.5" fill="#46505f">user thread ↑ / kernel thread ↓</text>
+    <text x="120" y="208" text-anchor="middle" font-size="10.5" font-weight="700" fill="#2b8a3e">= kernel-level (가장 대중적)</text>
+    <text x="120" y="224" text-anchor="middle" font-size="9.5" fill="#46505f">Windows, Linux, Solaris 9+</text>
+    <!-- N:1 -->
+    <text x="360" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#28409b">Many-to-One (N:1)</text>
+    <g><circle cx="320" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/><circle cx="360" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/><circle cx="400" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/></g>
+    <circle cx="360" cy="150" r="14" fill="#fff4e0" stroke="#f08c00"/><text x="360" y="154" text-anchor="middle" font-size="10">k</text>
+    <line x1="320" y1="74" x2="360" y2="136" stroke="#94a3b8"/><line x1="360" y1="74" x2="360" y2="136" stroke="#94a3b8"/><line x1="400" y1="74" x2="360" y2="136" stroke="#94a3b8"/>
+    <text x="360" y="190" text-anchor="middle" font-size="10.5" fill="#46505f">여러 user → kernel 1개</text>
+    <text x="360" y="208" text-anchor="middle" font-size="10.5" font-weight="700" fill="#c92a2a">= user-level (멀티코어 X)</text>
+    <text x="360" y="224" text-anchor="middle" font-size="9.5" fill="#46505f">Green Threads, GNU Pth</text>
+    <!-- M:N -->
+    <text x="600" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#28409b">Many-to-Many (M:N)</text>
+    <g><circle cx="540" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/><circle cx="585" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/><circle cx="630" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/><circle cx="675" cy="60" r="14" fill="#eaf0ff" stroke="#3a5bd9"/></g>
+    <g><circle cx="560" cy="150" r="14" fill="#fff4e0" stroke="#f08c00"/><text x="560" y="154" text-anchor="middle" font-size="10">k</text><circle cx="610" cy="150" r="14" fill="#fff4e0" stroke="#f08c00"/><text x="610" y="154" text-anchor="middle" font-size="10">k</text><circle cx="660" cy="150" r="14" fill="#fff4e0" stroke="#f08c00"/><text x="660" y="154" text-anchor="middle" font-size="10">k</text></g>
+    <line x1="540" y1="74" x2="560" y2="136" stroke="#94a3b8"/><line x1="585" y1="74" x2="560" y2="136" stroke="#94a3b8"/><line x1="585" y1="74" x2="610" y2="136" stroke="#94a3b8"/><line x1="630" y1="74" x2="610" y2="136" stroke="#94a3b8"/><line x1="675" y1="74" x2="660" y2="136" stroke="#94a3b8"/>
+    <text x="600" y="190" text-anchor="middle" font-size="10.5" fill="#46505f">M user ↔ N kernel</text>
+    <text x="600" y="208" text-anchor="middle" font-size="10.5" font-weight="700" fill="#5f3dc4">= 절충(user-level 한계 개선)</text>
+    <text x="600" y="224" text-anchor="middle" font-size="9.5" fill="#46505f">예전 Solaris, IRIX, HP-UX</text>
+  </svg>
+  <figcaption><b>그림 11-6.</b> 위=user thread, 아래(k)=kernel thread. <b>1:1 = 앞의 kernel-level / N:1 = 앞의 user-level / M:N = 둘의 절충.</b></figcaption>
+  </figure>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>모델</th><th>매핑</th><th>정체</th><th>특징·예</th></tr>
+    <tr><td><b>1:1</b></td><td>user thread 1 ↔ kernel thread 1</td><td class="ok">= kernel-level thread</td><td>OS가 kernel thread 단위로 스케줄 → <b>thread가 다른 코어에서도 실행</b>. <b>가장 대중적</b>(Windows·Linux·Solaris 9+).</td></tr>
+    <tr><td><b>N:1</b></td><td>여러 user thread ↔ kernel thread 1</td><td class="no">= user-level thread</td><td>OS 입장엔 그냥 프로세스 하나(thread 1개). <b>한 thread의 read가 전체 block</b>, <b>멀티코어 활용 불가</b>. Green Threads 등(Go 내부 등에서 활용).</td></tr>
+    <tr><td><b>M:N</b></td><td>여러 user ↔ 여러 kernel</td><td>절충</td><td>user thread가 어느 kernel thread에서 도는지 고정 안 됨. OS는 여전히 <b>아래 kernel thread 기준으로 스케줄</b>. user-level 한계 개선용(거의 안 쓰임).</td></tr>
+  </table></div>
+
+  <div class="box note"><span class="bl"></span><b>교수 코멘트:</b> "요즘 컴퓨터는 사실 다 <b>1:1</b>로 써요. M:N은 정확히는 거의 안 쓰이는데, 기술사 같은 시험에 많이 나와서 안 가르칠 수가 없었어요." → 큰 틀의 그림으로 알아둘 것.</div>
+</section>
+
+<!-- ============ 10. Big Picture / OS 분류 ============ -->
+<section id="big">
+  <h2><span class="ic">⑩</span> Big Picture & OS 분류</h2>
+  <div class="sec-lead">CPU는 그냥 명령어 stream 하나 — 거기에 OS가 "프로세스·thread"의 의미를 부여한다.</div>
+
+  <div class="box prof"><span class="bl"></span>"CPU는 fetch→decode→execute→update PC를 반복하는 <b>하나의 명령어 stream</b>일 뿐이에요. 우리가 짠 코드의 context switch도 CPU 입장에선 그냥 procedure call(명령어 흐름의 일부)이죠. 거기에 <b>OS가 의미를 부여</b>합니다: 중간에 <b>address space(CR3)까지 전환</b>하면 '다른 프로세스'가 되고, CR3 전환 없이 register만 바꾸면 같은 프로세스 안의 '다른 thread'가 됩니다. kernel-level thread면 이 전환을 OS가 직접 판단하고, user-level thread면 OS는 모른 채 user space의 context switch 함수가 <b>논리적으로</b> 흐름을 나눠요."</div>
+
+  <h3>OS Classification — 주소공간 수 × 주소공간당 thread 수</h3>
+  <figure>
+  <svg viewBox="0 0 720 230" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <text x="430" y="24" text-anchor="middle" font-size="12.5" font-weight="700" fill="#28409b"># of address spaces →</text>
+    <text x="22" y="135" text-anchor="middle" font-size="12.5" font-weight="700" fill="#28409b" transform="rotate(-90 22 135)"># threads / addr space ↓</text>
+    <!-- column headers -->
+    <rect x="220" y="34" width="230" height="30" fill="#eaf0ff" stroke="#3a5bd9"/><text x="335" y="54" text-anchor="middle" font-weight="700" fill="#28409b">One (주소공간 1개)</text>
+    <rect x="450" y="34" width="240" height="30" fill="#eaf0ff" stroke="#3a5bd9"/><text x="570" y="54" text-anchor="middle" font-weight="700" fill="#28409b">Many (주소공간 N개)</text>
+    <!-- row headers -->
+    <rect x="50" y="66" width="170" height="68" fill="#eaf0ff" stroke="#3a5bd9"/><text x="135" y="96" text-anchor="middle" font-weight="700" fill="#28409b">One</text><text x="135" y="114" text-anchor="middle" font-size="10" fill="#46505f">(thread 1개)</text>
+    <rect x="50" y="136" width="170" height="78" fill="#eaf0ff" stroke="#3a5bd9"/><text x="135" y="170" text-anchor="middle" font-weight="700" fill="#28409b">Many</text><text x="135" y="188" text-anchor="middle" font-size="10" fill="#46505f">(thread N개)</text>
+    <!-- cells -->
+    <rect x="220" y="66" width="230" height="68" fill="#fff" stroke="#94a3b8"/><text x="335" y="92" text-anchor="middle" font-size="11.5">MS-DOS,</text><text x="335" y="110" text-anchor="middle" font-size="11.5">Early Macintosh</text><text x="335" y="126" text-anchor="middle" font-size="10" fill="#46505f">프로세스1·thread1</text>
+    <rect x="450" y="66" width="240" height="68" fill="#e8f8ec" stroke="#2f9e44"/><text x="570" y="92" text-anchor="middle" font-size="11.5">Traditional UNIX,</text><text x="570" y="110" text-anchor="middle" font-size="11.5" font-weight="700" fill="#2b8a3e">xv6</text><text x="570" y="126" text-anchor="middle" font-size="10" fill="#46505f">멀티프로세스·thread1</text>
+    <rect x="220" y="136" width="230" height="78" fill="#fff4e0" stroke="#f08c00"/><text x="335" y="166" text-anchor="middle" font-size="11.5">Many embedded OSes</text><text x="335" y="184" text-anchor="middle" font-size="11">(VxWorks, uClinux…)</text><text x="335" y="202" text-anchor="middle" font-size="10" fill="#b5510a">주소공간1·멀티스레드</text>
+    <rect x="450" y="136" width="240" height="78" fill="#f1ecfe" stroke="#7048e8"/><text x="570" y="162" text-anchor="middle" font-size="11">Mach, OS/2, Linux,</text><text x="570" y="180" text-anchor="middle" font-size="11">Windows, macOS, Solaris</text><text x="570" y="200" text-anchor="middle" font-size="10" font-weight="700" fill="#5f3dc4">현대 OS (멀티프로세스·멀티스레드)</text>
+  </svg>
+  <figcaption><b>그림 11-7.</b> OS 분류: 가로 = 지원하는 주소공간 개수(1/N), 세로 = 주소공간당 thread 개수(1/N). <b>xv6는 우상단(멀티프로세스·단일스레드)</b>, 현대 OS는 우하단, 임베디드 OS는 좌하단.</figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span><b>임베디드 OS 예시(미사일 요격 시스템):</b> "좌하단(주소공간 1개·thread 여러 개)에 임베디드 OS가 분류돼요. 예를 들어 <b>요격 미사일(천궁 등)</b>에도 작은 컴퓨터·OS가 올라가요. 날아가서 표적을 찾아가야 하니까. 단순히 '뜨거운 물체'로 방향을 잡으면 플레어(flare) 같은 기만체에 속으니까, 요즘은 <b>컴퓨터 비전</b>으로 진짜 미사일인지 판단해 쫓아가요. 그래서 CPU에 <b>NPU</b>도 같이 들어가죠. 이런 게 주소공간 하나 안에 여러 thread를 두는 임베디드 OS의 사례예요."</div>
+  <div class="box ex"><span class="bl"></span><b>I/O 전용 하드웨어(보충):</b> 학생 질문에 대해 — 요즘은 <b>DPU/IPU</b>(data/infrastructure processing unit), <b>GPU</b>, 구글의 <b>TPU</b>(tensor processing unit, NPU와 사실상 동일) 등 전용 processing unit이 있다.</div>
+</section>
+
+<!-- ============ PA4 연결 ============ -->
+<section id="pa4">
+  <h2><span class="ic">🧩</span> PA4(xv6 Threads)와의 연결</h2>
+  <p>PA4는 이 챕터를 xv6 코드로 구현한다 — <b>같은 주소공간을 공유하는 kernel-level thread</b>(현재 xv6는 우상단 = 프로세스당 thread 1개)를 추가하고, thread별 stack 할당·공유 메모리를 통한 데이터 교환·동기화(lock)를 다룬다. 본 챕터의 <em>shared address space / per-thread stack·register / 스케줄링 단위 = thread / kernel vs user-level / blocking syscall과 thread</em>가 그대로 출제·구현 포인트가 된다.</p>
+  <p>→ 코드 레벨 정리: <a href="pa4_threads.html"><b>xv6 PA4 정리본 보기 »</b></a></p>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[매칭·빈출]</b> thread별 <b>고유</b> = Thread ID · register set(PC·SP) · <b>Stack</b>. <b>공유</b> = code · data · <b>heap</b> · PID · user/group ID · open fd · cwd. (heap=공유, stack=고유 — 바꿔치기 함정 주의.)</li>
+    <li><b>[O/X]</b> thread switch가 process switch보다 빠른 이유 = 같은 주소공간이라 <b>CR3 전환·TLB flush 불필요</b>. 단 <b>register set 저장/복원은 thread switch도 한다</b>("thread switch는 register 저장 안 한다"는 X).</li>
+    <li><b>[O/X·서술]</b> <b>user-level thread</b>: thread op = <b>procedure call</b>, OS가 thread를 모름, 10~100배 빠름, 그러나 <b>한 thread의 blocking read가 프로세스 전체를 block</b>(poor decision) + <b>멀티코어 활용 불가</b>. / <b>kernel-level thread</b>: thread op = <b>system call</b>, OS가 관리·스케줄·범용·무겁.</li>
+    <li><b>[매칭]</b> <b>1:1 = kernel-level(가장 대중적)</b>, <b>N:1 = user-level</b>, M:N = 절충. N:1에서 멀티코어 활용 불가·전체 block 발생.</li>
+    <li><b>[빈칸]</b> OS 분류표: 주소공간 Many×thread One = <b>xv6/전통 UNIX</b>, One×One = MS-DOS, One×Many = 임베디드(VxWorks 등), Many×Many = 현대 OS(Linux·Windows·macOS).</li>
+    <li><b>[단답]</b> pthread: <code>pthread_create</code>(생성, 함수+arg) · <code>pthread_exit</code>(자기 종료=exit) · <code>pthread_join</code>(대기=wait) · <code>pthread_mutex_lock/unlock</code>(lock) · <code>pthread_cond_wait/signal/broadcast</code>.</li>
+    <li><b>[서술]</b> "왜 프로세스 하나로 멀티코어를 못 쓰나" = 흐름(control flow)이 하나뿐이라 코어 1개만 사용. "왜 thread를 도입" = 프로세스 생성·IPC·context switch가 비싸서 <b>프로세스 내부에서 싸게</b> 동시성을 늘리려고.</li>
+    <li><b>[서술]</b> multithreading 장점 5: 멀티코어 활용 / 구조 개선 / throughput(I/O·computation overlap) / responsiveness(GUI lag 방지) / resource sharing. 단점: 동시성 추론 어려움 → race·synchronization(다음 챕터).</li>
+    <li><b>꼭 외울 것:</b> thread = <b>a sequence of instructions</b>. 코어 1개 = CPU 1개(PC·SP·regs 1세트). user-level은 kernel-level보다 <b>10~100배</b> 빠름. POSIX 표준 = Pthreads. process=static 컨테이너, thread=dynamic 실행 단위 & <b>스케줄링 단위</b>.</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">공유 vs 고유</span><span class="qpts">±4</span></div>
+    <div class="qbody">한 프로세스의 thread들은 code·data 영역을 공유하지만, <b>heap과 stack은 각 thread가 고유하게(private)</b> 갖는다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> <b>heap은 공유</b>다. thread별 고유는 <b>stack(+register set·Thread ID)</b>뿐.</div>
+      <div class="expl"><div class="step"><b>왜</b> thread는 같은 address space를 공유 → code·data·<b>heap</b> 모두 공유. 한 thread가 heap에 쓰면 다른 thread가 바로 읽는다.</div><div class="step"><b>함정</b> "heap·stack 모두 고유"로 묶는 게 단골 함정. stack만 고유(흐름별 함수호출 상태 보관용), heap은 공유.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">context switch</span><span class="qpts">±4</span></div>
+    <div class="qbody">같은 프로세스 내 thread switch는 process switch보다 빠른데, 그 이유는 <b>thread switch에서는 register set을 저장·복원하지 않고 TLB flush도 하지 않기 때문</b>이다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> <b>register set 저장/복원은 thread switch에서도 똑같이 한다.</b> 빨라지는 진짜 이유는 <b>TLB flush·page table base(CR3) 전환이 불필요</b>한 것.</div>
+      <div class="expl"><div class="step"><b>왜</b> instruction pointer·register는 실행 상태라 thread 전환에도 보존해야 함. 다만 주소공간이 같으니 CR3 전환·TLB flush만 생략된다.</div><div class="step"><b>함정</b> "register 저장 안 한다"는 부분을 슬쩍 끼워 거짓으로 만든 진술.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">user vs kernel</span><span class="qpts">±4</span></div>
+    <div class="qbody"><b>user-level thread</b>에서는 thread 생성·전환 등 thread operation이 <b>모두 system call</b>로 처리되므로 kernel-level thread보다 안전하지만 느리다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 방향 반대. user-level thread op = <b>procedure call</b>(커널 개입 없음) → kernel-level보다 <b>10~100배 빠르다</b>. system call로 처리되는 건 <b>kernel-level</b>.</div>
+      <div class="expl"><div class="step"><b>왜</b> user-level은 라이브러리가 user space에서 다 처리 → procedure call. OS는 thread 존재를 모른다.</div><div class="step"><b>함정</b> system call↔procedure call, 빠름↔느림을 뒤집은 전형적 방향성 함정.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">poor decision</span><span class="qpts">±4</span></div>
+    <div class="qbody"><b>kernel-level thread</b> 모델에서 한 thread가 blocking <code>read</code>를 호출하면, OS가 thread를 인식하지 못해 <b>프로세스 전체가 block</b>되어 나머지 runnable thread들이 멈춘다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 이 "전체 block" 문제는 <b>user-level thread(N:1)</b>에서 생긴다. kernel-level(1:1)은 OS가 각 thread를 알아 <b>해당 thread만 block</b>하고 다른 thread는 계속 돈다.</div>
+      <div class="expl"><div class="step"><b>왜</b> "OS can make poor decisions"는 OS가 thread를 <b>모르는</b> user-level의 한계. kernel-level은 thread table로 개별 인식.</div><div class="step"><b>함정</b> 현상은 맞지만 모델(kernel↔user)을 바꿔치기.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 5</span><span class="qtype">멀티코어</span><span class="qpts">±4</span></div>
+    <div class="qbody">멀티스레드든 단일스레드든, <b>프로세스 하나는 항상 멀티코어 CPU를 충분히 활용</b>할 수 있다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> "항상"이 과장. <b>단일 thread 프로세스</b>는 control flow가 하나뿐이라 코어 1개만 쓴다. 또 <b>user-level(N:1) 멀티스레드</b>도 OS가 코어를 thread별로 배정 못 해 멀티코어 활용 불가.</div>
+      <div class="expl"><div class="step"><b>왜</b> 멀티코어를 쓰려면 OS가 인식하는 실행 단위(kernel thread)가 코어 수만큼 있어야 함 → <b>kernel-level(1:1) 멀티스레드</b>여야 가능.</div><div class="step"><b>함정</b> "항상/충분히" 과장 + 조건(thread 종류) 무시.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 6</span><span class="qtype">정의</span><span class="qpts">±4</span></div>
+    <div class="qbody">thread는 자기만의 주소공간(address space)을 가지며, 따라서 thread 간에는 강한 protection이 보장된다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> thread는 <b>주소공간을 공유</b>한다(고유 주소공간 X). 그래서 <b>thread 간 protection이 없다</b> — 이는 결함이 아니라 데이터 공유를 위한 <b>의도된 설계</b>.</div>
+      <div class="expl"><div class="step"><b>왜</b> 고유 주소공간을 갖는 건 프로세스. thread는 같은 주소공간 안의 실행 흐름.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답 1</span><span class="qtype">pthread API</span><span class="qpts">+6</span></div>
+    <div class="qbody">다음 역할에 맞는 pthread 함수를 쓰라. (a) 새 thread를 만들어 지정 함수부터 실행 (b) 특정 thread가 끝날 때까지 기다림 (c) thread 스스로 종료 (d) 임계영역 보호용 lock 걸기.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) <code>pthread_create</code> · (b) <code>pthread_join</code> · (c) <code>pthread_exit</code> · (d) <code>pthread_mutex_lock</code></div>
+      <div class="expl"><div class="step"><b>대응</b> join↔프로세스의 wait, exit↔프로세스의 exit, create↔(fork+exec 비슷한 새 흐름 생성). mutex=mutual exclusion lock.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답 2</span><span class="qtype">OS 분류표</span><span class="qpts">+6</span></div>
+    <div class="qbody">OS 분류표(가로=주소공간 수, 세로=주소공간당 thread 수)에서 다음이 들어갈 칸을 (주소공간, thread)로 답하라. (a) <b>xv6</b> (b) MS-DOS (c) 현대 Linux/Windows (d) 임베디드 OS(VxWorks).</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) xv6 = (Many, One) · (b) MS-DOS = (One, One) · (c) Linux/Windows = (Many, Many) · (d) VxWorks = (One, Many)</div>
+      <div class="expl"><div class="step"><b>왜</b> xv6/전통 UNIX는 멀티프로세스지만 프로세스당 thread 1개(우상단). 임베디드는 주소공간 1개 안에 thread 여러 개(좌하단).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 1</span><span class="qtype">동기</span><span class="qpts">+6</span></div>
+    <div class="qbody">(a) 왜 프로세스 하나만으로는 멀티코어 CPU를 활용할 수 없는가? (b) 그렇다고 프로세스를 여러 개 띄우는 방식이 비효율적인 이유 3가지를 들고, (c) 그래서 도입된 thread의 한 줄 정의를 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) 프로세스는 control flow(sequence of instructions)가 <b>하나뿐</b>이라 코어 1개만 쓴다. (b) ① 협력 프로그래밍이 어렵고 데이터 공유에 IPC(비쌈)가 필요 ② 프로세스 생성이 비쌈(PCB·page table·주소공간 복제) ③ context switch가 비쌈(TLB flush). (c) thread = <b>a sequence of instructions(thread of control)</b>, 한 프로세스 안의 실행 흐름.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 2</span><span class="qtype">poor decision</span><span class="qpts">+8</span></div>
+    <div class="qbody">user-level thread 3개를 가진 프로세스에서 한 thread가 disk <code>read</code>(blocking system call)를 호출했다. (a) 무슨 일이 벌어지며 왜 "poor decision"인가? (b) 이 한계를 완화하는 방법 1가지를 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) OS는 그 프로세스 안 thread들의 존재를 모르므로, read가 block돼야 하니 <b>프로세스 전체를 block</b>시킨다. 그 결과 여전히 <b>runnable한 나머지 두 thread도 멈춘다</b> — thread를 인식 못 해 내린 비효율적 결정이라 poor decision. (b) <b>read를 non-blocking system call로</b> 바꿔 sleep하지 않고 user space로 복귀시키면, 라이브러리가 다른 thread를 스케줄해 돌릴 수 있다.</div>
+      <div class="expl"><div class="step"><b>보충</b> 근본 원인은 N:1(user-level) 구조. 1:1(kernel-level)이면 해당 thread만 block돼 문제가 안 생긴다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 3</span><span class="qtype">모델 비교</span><span class="qpts">+6</span></div>
+    <div class="qbody">1:1, N:1, M:N 스레딩 모델을 각각 (앞서 배운) kernel-level/user-level thread와 연결하고, N:1이 멀티코어를 활용하지 못하는 이유를 설명하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>1:1 = <b>kernel-level</b>(user thread마다 kernel thread, 가장 대중적) · N:1 = <b>user-level</b>(여러 user thread가 kernel thread 1개에 매핑) · M:N = 둘의 절충. N:1은 OS가 보는 실행 단위(kernel thread)가 <b>1개뿐</b>이라 한 번에 코어 하나에만 배정 → 여러 user thread가 있어도 <b>동시에 여러 코어에서 못 돈다</b>.</div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 4</span><span class="qtype">trade-off</span><span class="qpts">+5</span></div>
+    <div class="qbody">multithreading의 장점을 4가지 이상 들고, 그럼에도 thread가 "다루기 어렵다"고 하는 핵심 단점이 무엇이며 다음 챕터에서 어떤 개념으로 다뤄지는지 쓰라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>장점: ① 멀티코어 활용 ② 프로그램 구조 개선(작업 분할) ③ throughput↑(I/O와 computation overlap) ④ responsiveness↑(GUI 입력 thread 분리로 lag 방지) ⑤ resource sharing(메모리 공유, 생성 cheap). 단점: 동시 실행을 사람이 추론하기 어렵고 타이밍에 따라 결과가 달라지는 <b>race condition</b>이 생김 → 다음 챕터에서 <b>synchronization(lock·mutex·condition variable)</b>로 다룸.</div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="10_swapping.html"><span class="nl">이전</span><span class="nt">← 10. Swapping & 페이지 교체</span></a>
+  <a href="index.html"><span class="nl">처음</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="12_locks.html"><span class="nl">다음</span><span class="nt">12. Locks →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 11. Threads & Concurrency · 강의 보정 전사 + 슬라이드 종합</div>
+
+</div></body></html>

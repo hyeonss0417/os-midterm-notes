@@ -1,0 +1,58 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>운영체제 기말 정리본 | CAS3101</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-vm"><div class="wrap">
+  <span class="kicker">YONSEI · CAS3101 · 26-1 운영체제(정진규)</span>
+  <h1>운영체제 기말 정리본</h1>
+  <div class="sub">강의 녹음(보정 전사) + 슬라이드 + xv6 과제 + 중간 기출 출제스타일 분석을 종합한 100점 대비 정리본</div>
+  <div class="chips"><span>📚 강의 10~20</span><span>🧩 xv6 PA3·PA4</span><span>🎯 기출스타일 문제</span><span>⚡ 치트시트</span><span>🖨 인쇄/PDF OK</span></div>
+</div></header>
+
+<div class="wrap">
+
+  <div class="intro">
+    <h3>📖 사용 가이드</h3>
+    <p>각 챕터는 <b>강의 보정 전사본을 1순위</b>로, 슬라이드로 용어·수치를 보강해 <b>빠짐없이</b> 정리했습니다. 교수님이 강조하거나 길게 설명한 부분은 강조 박스로 표시했고, 핵심 구조·계산은 직접 그린 <b>SVG 도식</b>으로 담았습니다. 각 챕터 끝의 <b>기출스타일 문제</b>는 중간 기출의 출제 패턴(O/X 함정형·계산·단답)을 그대로 반영했고, "정답·해설 보기"로 펼쳐 풀이를 확인할 수 있습니다.</p>
+    <div class="legend">
+      <div><span class="d" style="background:#7048e8"></span>🎙 교수님 강조</div>
+      <div><span class="d" style="background:#0c8599"></span>💬 예시</div>
+      <div><span class="d" style="background:#3a5bd9"></span>📖 정의</div>
+      <div><span class="d" style="background:#f08c00"></span>⭐ 핵심</div>
+      <div><span class="d" style="background:#7048e8"></span>🔄 헷갈림</div>
+      <div><span class="d" style="background:#e03131"></span>⚠️ 시험 함정</div>
+    </div>
+  </div>
+
+  <div class="gh">⚡ 시험 직전 필수</div>
+  <div class="cardgrid special">
+    <a class="ccard h-cram" href="0_exam_cram.html"><span class="cn">★ EXAM CRAM</span><h2>핵심요약 · 출제예고</h2><p>전 범위 압축 + 출제 예고 + 함정 모음 + 답안 템플릿</p><div class="tags"><span>출제예고</span><span>함정</span><span>답안템플릿</span></div></a>
+    <a class="ccard h-cheat" href="00_cheatsheet.html"><span class="cn">⚡ CHEAT SHEET</span><h2>치트시트</h2><p>공식·비교표·외울 숫자·정의 1줄 — 한 장 압축</p><div class="tags"><span>공식</span><span>비교표</span><span>핵심수치</span></div></a>
+    <a class="ccard h-bug" href="99_problems.html"><span class="cn">📝 PROBLEM SET</span><h2>종합 문제집</h2><p>전 범위 O/X·계산·서술 모의문제 + 상세해설</p><div class="tags"><span>O/X</span><span>계산</span><span>서술</span></div></a>
+  </div>
+
+  <div class="gh">📚 강의 (중간 이후 ~ 기말 범위)</div>
+  <div class="cardgrid">
+    <a class="ccard h-vm" href="10_swapping.html"><span class="cn">CHAPTER 10 · PA3 배경</span><h2>Swapping & 페이지 교체</h2><p>swap·page fault·OPT/FIFO/LRU/Clock·Belady·thrashing</p><div class="tags"><span>AMAT</span><span>watermark</span><span>working set</span></div></a>
+    <a class="ccard h-thread" href="11_threads.html"><span class="cn">CHAPTER 11 · PA4 배경</span><h2>Threads & Concurrency</h2><p>process vs thread·공유 주소공간·race·pthread·1:1/N:1/M:N</p><div class="tags"><span>thread</span><span>race condition</span></div></a>
+    <a class="ccard h-lock" href="12_locks.html"><span class="cn">CHAPTER 12</span><h2>Locks</h2><p>spinlock·TAS·CAS·LL/SC·ticket lock·spin vs block</p><div class="tags"><span>atomic</span><span>fairness</span></div></a>
+    <a class="ccard h-sem" href="13_sema_cv.html"><span class="cn">CHAPTER 13</span><h2>Semaphores & CV</h2><p>P/V·condition variable·Mesa/Hoare·생산자소비자·식사철학자</p><div class="tags"><span>bounded buffer</span><span>while vs if</span></div></a>
+    <a class="ccard h-bug" href="14_concurrency_bugs.html"><span class="cn">CHAPTER 14</span><h2>Concurrency Bugs</h2><p>atomicity/order violation·deadlock 4조건·RAG·lock ordering</p><div class="tags"><span>deadlock</span><span>prevention</span></div></a>
+    <a class="ccard h-disk" href="15_io_hdd.html"><span class="cn">CHAPTER 15</span><h2>I/O Devices & HDD</h2><p>PIO/DMA·interrupt·seek+rotation+transfer·디스크 스케줄링</p><div class="tags"><span>SSTF/SCAN</span><span>I/O time</span></div></a>
+    <a class="ccard h-fs" href="17_filesystem.html"><span class="cn">CHAPTER 17</span><h2>File System (기초)</h2><p>inode·fd·open file table·POSIX API·hard/soft link·mount</p><div class="tags"><span>inode</span><span>link</span></div></a>
+    <a class="ccard h-fs2" href="18_fs_impl.html"><span class="cn">CHAPTER 18</span><h2>FS 구현 (VSFS)</h2><p>on-disk layout·inode multi-level·할당방식·최대 파일크기</p><div class="tags"><span>indirect</span><span>bitmap</span></div></a>
+    <a class="ccard h-ffs" href="19_ffs.html"><span class="cn">CHAPTER 19</span><h2>FFS</h2><p>old Unix FS 문제·disk awareness·cylinder group·fragment</p><div class="tags"><span>locality</span><span>block group</span></div></a>
+    <a class="ccard h-cons" href="20_crash_consistency.html"><span class="cn">CHAPTER 20</span><h2>Crash Consistency</h2><p>crash 불일치·fsck·journaling(WAL)·data vs ordered</p><div class="tags"><span>fsck</span><span>journaling</span></div></a>
+  </div>
+
+  <div class="gh">🧩 xv6 과제 (PA3 ~ PA4)</div>
+  <div class="cardgrid">
+    <a class="ccard h-pa" href="pa3_vm.html" style="grid-column:span 1"><span class="cn">xv6 PA3</span><h2>Virtual Memory</h2><p>VM 핵심 + demand paging·page fault handler·swap space·FIFO</p><div class="tags"><span>lazy alloc</span><span>PTE_SWAPPED</span><span>swap_out</span></div></a>
+    <a class="ccard h-pa" href="pa4_threads.html"><span class="cn">xv6 PA4</span><h2>Threads</h2><p>clone vs fork·주소공간 공유·thread stack·join/exit</p><div class="tags"><span>clone</span><span>shared pgdir</span></div></a>
+  </div>
+
+  <div class="footer">연세대 26-1 운영체제(CAS3101) 기말 대비 · 강의 녹음 보정 전사 + 슬라이드 + xv6 PA3/PA4 + 중간 기출 스타일 종합<br>※ 시험 범위: 중간 이후 강의(10~20) + xv6 PA3·PA4 (+ PA3 배경 VM)</div>
+
+</div></body></html>

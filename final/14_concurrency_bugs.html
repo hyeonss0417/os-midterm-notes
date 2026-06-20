@@ -1,0 +1,524 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>14. Concurrency Bugs & Deadlock | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-bug"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 14</span>
+  <h1>Concurrency Bugs & Deadlock</h1>
+  <div class="sub">동시성 프로그래밍의 3대 버그 — Atomicity violation · Order violation · Deadlock(교착 상태), 그리고 deadlock을 막는 4가지 방법</div>
+  <div class="chips"><span>Atomicity violation</span><span>Order violation</span><span>Deadlock 4조건</span><span>RAG(cycle)</span><span>Lock Ordering</span><span>dining philosophers</span><span>CAS · lock-free</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#intro">개요</a>
+  <a href="#atom">Atomicity</a>
+  <a href="#order">Order</a>
+  <a href="#dl">Deadlock</a>
+  <a href="#cond">4대 조건</a>
+  <a href="#rag">RAG</a>
+  <a href="#approach">4가지 접근</a>
+  <a href="#prevent">Prevention</a>
+  <a href="#ordering">Lock Ordering</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li><b>Concurrency 버그 3종</b>: ① <b>Atomicity violation</b>(atomic하게 묶였어야 할 코드가 안 묶임 → race) ② <b>Order violation</b>(두 동작 사이 순서 의존성이 안 지켜짐) ③ <b>Deadlock</b>(교착 — 서로 물고 물려 아무도 진전 못함). 앞 둘을 묶어 <b>non-deadlock bug</b>라 부른다.</li>
+    <li>Atomicity 해결 = <b>lock(mutex)</b>로 check+use를 한 critical section으로. Order 해결 = <b>condition variable</b>(없으면 wait, 끝나면 signal)로 순서 강제.</li>
+    <li><b>Deadlock 4대 필요조건</b>: <b>Mutual Exclusion · Hold-and-wait · No preemption · Circular wait</b>. <span style="color:#c92a2a"><b>네 가지가 "모두" 성립해야</b></span> deadlock 가능. 필요조건이지 충분조건이 아님 → 만족해도 꼭 발생하는 건 아니다.</li>
+    <li><b>RAG(Resource-Allocation Graph)</b>: cycle 없으면 deadlock 없음(확실). cycle 있으면 — instance 1개뿐이면 deadlock, 여러 개면 "발생할 수도/안 할 수도".</li>
+    <li><b>Deadlock 4가지 접근</b>: Prevention · Avoidance · Detection&Recovery · Ignore(ostrich). 범용 OS는 대개 <b>Ignore</b>. 강의 강조 = <b>Prevention</b>(4조건 중 하나를 깨라).</li>
+    <li>실무 핵심 해법 = <b>Lock Ordering(total ordering)</b> — 모든 thread가 lock을 같은 순서로 잡게 강제 → <b>circular wait 제거</b>. Linux 커널도 lock 순서를 문서화.</li>
+    <li>Mutual exclusion 깨기 = <b>compare-and-swap / lock-free·wait-free</b>로 lock 자체를 없애기.</li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① 4조건 나열·"모두 성립" O/X(빈출 함정!) ② 필요조건 vs 충분조건 함정 ③ RAG cycle→deadlock 판정(single vs multiple instance) ④ 각 조건을 깨는 prevention 기법 매칭(특히 lock ordering↔circular wait) ⑤ atomicity vs order violation 시나리오 판별 ⑥ TryLock·meta-lock·CAS 코드 해석.</p>
+</div>
+
+<!-- ============ 1. 개요 ============ -->
+<section id="intro">
+  <h2><span class="ic">①</span> Concurrency 버그란 — 3가지 타입</h2>
+  <div class="sec-lead">동시성 프로그래밍에서 생길 수 있는 버그와, 그것을 덜 발생시키는 법. 크게 atomicity violation · order violation · deadlock 세 타입.</div>
+
+  <div class="box def"><span class="bl"></span>이 단원은 <b>concurrent programming의 마지막 파트</b>로, concurrency 버그가 어떤 것들이 있고 어떻게 줄이는지를 다룬다. 3종류: <b>① Atomicity violation</b>, <b>② Order(ordering) violation</b>, <b>③ Deadlock(교착 상태)</b>. ①②를 합쳐 <b>non-deadlock bug</b>라 한다.</div>
+
+  <div class="box prof"><span class="bl"></span>"Concurrency 버그는 <b>찾기가 참 어렵다</b>. 발생할 수도 있고 안 할 수도 있고, instruction의 <b>ordering(interleaving)</b>에 따라 어떤 땐 발생하고 어떤 땐 안 한다. 게다가 버그가 났는데 막상 <b>디버깅하려 들면 재현이 안 돼서</b> 애를 먹는 경우가 많다." → 비결정적(non-deterministic)이라는 게 concurrency 버그의 본질적 어려움.</div>
+
+  <h3>Lu et al. 실증 연구 (대표 SW의 버그 분포)</h3>
+  <div class="box ex"><span class="bl"></span>concurrency 버그가 실제 SW에 얼마나 있는지 분석한 <b>Lu et al. 논문</b>을 참고. <b>MySQL</b>(DB), <b>Apache</b>(웹서버), <b>Mozilla</b>(웹브라우저), <b>MS Office</b>(오피스) 등에서 — 버그 리포팅 사이트 <b>Bugzilla</b>의 방대한 데이터를 통계 내고, 그중 concurrency 버그만 추렸다.</div>
+  <div class="box key"><span class="bl"></span>결과: atomicity violation · order violation · deadlock 버그가 <b>모두 다양하게 존재</b>. <b>"무엇이 압도적으로 많다"고 특정 짓기 어렵다</b>. 어쨌든 이런 버그는 SW 오동작 → 품질·사용자 만족도 저하 → 잘 찾고 고치는 게 중요.</div>
+  <div class="box trap"><span class="bl"></span><b>함정:</b> "Lu et al. 연구에서 deadlock 버그가 가장 많았다" 같은 단정 진술 → <b>X</b>. 교수님은 "딱히 뭐가 더 많다고 특정 짓기 쉽지 않다"고 강조. 또한 <b>non-deadlock 버그(atomicity+order)가 deadlock보다 더 흔한 편</b>이라는 게 원논문의 결론이므로 "deadlock이 제일 많다"는 거짓.</div>
+</section>
+
+<!-- ============ 2. Atomicity Violation ============ -->
+<section id="atom">
+  <h2><span class="ic">②</span> Atomicity-Violation Bug</h2>
+  <div class="sec-lead">atomic하게(상호 배제로) 묶였어야 할 코드가 안 묶여서 생기는 버그. 대표 예 = MySQL의 <code>proc_info</code> null check race.</div>
+
+  <div class="box def"><span class="bl"></span><b>Atomicity violation</b> = 코드가 <b>atomic하게(= mutual exclusion이 제공된 채로)</b> 동작했어야 하는데, 코딩에서 실수로 그게 빠져 race condition이 발생한 버그. "여러 메모리 접근에 대해 기대했던 직렬성(serializability)이 깨졌다."</div>
+
+  <div class="box ex"><span class="bl"></span><b>MySQL 예제:</b> Thread 1은 <code>thd->proc_info</code>가 <b>null이 아닐 때만</b> 안으로 들어가 <code>fputs(thd->proc_info, …)</code>로 그 값을 참조. Thread 2는 <code>thd->proc_info = NULL</code>로 세팅. → 두 코드 사이에 <b>상호 배제가 없다</b>.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <!-- two columns -->
+    <rect x="30" y="40" width="300" height="230" rx="10" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.5"/>
+    <rect x="390" y="40" width="300" height="230" rx="10" fill="#fdecec" stroke="#e03131" stroke-width="1.5"/>
+    <text x="180" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#28409b">Thread 1</text>
+    <text x="540" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#c92a2a">Thread 2</text>
+    <!-- T1 steps -->
+    <g font-family="monospace" font-size="12" fill="#1f2733">
+      <rect x="45" y="58" width="270" height="30" rx="5" fill="#fff" stroke="#94a3b8"/><text x="55" y="77">① if (thd-&gt;proc_info) {</text>
+      <rect x="45" y="190" width="270" height="30" rx="5" fill="#fff" stroke="#94a3b8"/><text x="55" y="209">③ fputs(thd-&gt;proc_info,…)</text>
+      <rect x="45" y="226" width="270" height="26" rx="5" fill="#fff" stroke="#94a3b8"/><text x="55" y="244">   }</text>
+    </g>
+    <!-- T2 step -->
+    <g font-family="monospace" font-size="12" fill="#1f2733">
+      <rect x="405" y="120" width="270" height="30" rx="5" fill="#fff" stroke="#e03131"/><text x="415" y="139">② thd-&gt;proc_info = NULL;</text>
+    </g>
+    <!-- interleave arrows -->
+    <defs><marker id="arr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#e8590c"/></marker></defs>
+    <line x1="315" y1="73" x2="405" y2="130" stroke="#e8590c" stroke-width="1.8" marker-end="url(#arr)" stroke-dasharray="5 3"/>
+    <line x1="405" y1="140" x2="315" y2="200" stroke="#e8590c" stroke-width="1.8" marker-end="url(#arr)" stroke-dasharray="5 3"/>
+    <text x="360" y="100" text-anchor="middle" font-size="11" fill="#e8590c">interleave</text>
+    <text x="360" y="290" text-anchor="middle" font-size="12.5" font-weight="700" fill="#c92a2a">① 통과(non-null) → ② NULL로 변경 → ③ NULL 역참조 → 💥 segfault</text>
+  </svg>
+  <figcaption><b>그림 14-1.</b> Atomicity violation 타임라인. check(①)와 use(③) 사이에 다른 thread가 ②로 끼어들어(null 세팅) <b>null pointer dereference</b>(segfault) 발생. check+use가 atomic하지 않아서 생긴 버그.</figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span>"이건 전에 본 <b>race condition</b>(은행 인출 버그)과 같은 종류다. <code>proc_info</code>가 null이 아닌지 <b>테스트(check)</b>하는 것과 그 값을 <b>참조(use)</b>하는 동작이 <b>한 덩어리로 atomic하게</b> 수행됐어야 했다."</div>
+
+  <div class="box tip"><span class="bl"></span><b>해결 = lock(mutex):</b> atomic해야 할 구간(check+use)을 <code>pthread_mutex_lock/unlock</code>으로 보호. 그러면 Thread 1이 lock을 쥔 동안 Thread 2가 null로 못 바꾸므로, if 통과 후 use까지 non-null이 보장됨.</div>
+  <figure>
+  <svg viewBox="0 0 600 170" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="12.5">
+    <rect x="20" y="20" width="560" height="130" rx="10" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.5"/>
+    <text x="35" y="46" fill="#2b8a3e" font-weight="700">pthread_mutex_lock(&amp;lock);          // 🔒 critical section 시작</text>
+    <text x="35" y="70" fill="#1f2733">if (thd-&gt;proc_info) {</text>
+    <text x="55" y="92" fill="#1f2733">fputs(thd-&gt;proc_info, …);        // check+use가 한 덩어리</text>
+    <text x="35" y="114" fill="#1f2733">}</text>
+    <text x="35" y="138" fill="#2b8a3e" font-weight="700">pthread_mutex_unlock(&amp;lock);        // 🔓</text>
+  </svg>
+  <figcaption><b>그림 14-2.</b> lock으로 check+use를 한 critical section으로 묶어 atomicity violation 제거. (Thread 2의 NULL 세팅도 같은 lock으로 보호해야 완전.)</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 3. Order Violation ============ -->
+<section id="order">
+  <h2><span class="ic">③</span> Order-Violation Bug</h2>
+  <div class="sec-lead">두 operation 사이에 "A가 먼저, B가 나중" 순서 의존성이 있어야 하는데 안 지켜져 생기는 버그. 대표 예 = Mozilla의 <code>mThread</code> 초기화 순서.</div>
+
+  <div class="box def"><span class="bl"></span><b>Order violation</b> = 두 메모리 접근 사이에 <b>기대했던 순서(ordering, sequential dependency)</b>가 있어야 하는데 그 순서가 강제되지 않아 생기는 버그. <b>힌트는 condition variable</b> — CV/semaphore는 "waiting for events"(어떤 이벤트 전까지 대기)식 순서 제공 synchronization이다.</div>
+
+  <div class="box ex"><span class="bl"></span><b>Mozilla 예제:</b> Thread 1은 <code>mThread = mCreateThread(mMain, …)</code>로 thread 객체를 <b>초기화</b>. Thread 2는 <code>mState = mThread-&gt;State</code>로 그 객체를 <b>사용</b>. → Thread 1이 먼저 돌아야 하는데, 만약 Thread 2가 먼저 실행되면 <code>mThread</code>가 아직 <b>null</b>이라 null 멤버 접근(segfault).</div>
+
+  <figure>
+  <svg viewBox="0 0 720 280" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <text x="180" y="26" text-anchor="middle" font-size="13" font-weight="700" fill="#28409b">Thread 1 (생성)</text>
+    <text x="540" y="26" text-anchor="middle" font-size="13" font-weight="700" fill="#c92a2a">Thread 2 (사용)</text>
+    <line x1="180" y1="36" x2="180" y2="250" stroke="#94a3b8"/>
+    <line x1="540" y1="36" x2="540" y2="250" stroke="#94a3b8"/>
+    <!-- BAD path -->
+    <text x="360" y="56" text-anchor="middle" font-size="12.5" font-weight="700" fill="#c92a2a">✗ 순서 미보장 (Thread 2가 먼저)</text>
+    <g font-family="monospace" font-size="11.5">
+      <rect x="430" y="70" width="220" height="30" rx="5" fill="#fdecec" stroke="#e03131"/><text x="440" y="89" fill="#1f2733">mState = mThread-&gt;State;</text>
+      <text x="540" y="120" text-anchor="middle" fill="#c92a2a" font-weight="700">mThread == null → 💥</text>
+    </g>
+    <rect x="70" y="70" width="220" height="30" rx="5" fill="#eaf0ff" stroke="#3a5bd9" stroke-dasharray="4 3"/><text x="80" y="89" font-family="monospace" font-size="11.5" fill="#1f2733">mThread = mCreate(…); (늦음)</text>
+    <line x1="60" y1="135" x2="660" y2="135" stroke="#d3dbe8"/>
+    <!-- GOOD path with CV -->
+    <text x="360" y="158" text-anchor="middle" font-size="12.5" font-weight="700" fill="#2b8a3e">✓ Condition variable로 순서 강제</text>
+    <g font-family="monospace" font-size="11">
+      <rect x="70" y="172" width="230" height="26" rx="5" fill="#e8f8ec" stroke="#2f9e44"/><text x="80" y="189" fill="#1f2733">mThread=mCreate(); mtInit=1;</text>
+      <rect x="70" y="202" width="230" height="26" rx="5" fill="#e8f8ec" stroke="#2f9e44"/><text x="80" y="219" fill="#1f2733">cond_signal(&amp;mtCond);</text>
+      <rect x="420" y="172" width="240" height="26" rx="5" fill="#fff4e0" stroke="#f08c00"/><text x="430" y="189" fill="#1f2733">while(!mtInit)</text>
+      <rect x="420" y="202" width="240" height="26" rx="5" fill="#fff4e0" stroke="#f08c00"/><text x="430" y="219" fill="#1f2733">  cond_wait(&amp;mtCond,&amp;mtLock);</text>
+      <rect x="420" y="232" width="240" height="26" rx="5" fill="#e8f8ec" stroke="#2f9e44"/><text x="430" y="249" fill="#1f2733">mState = mThread-&gt;State; ✓</text>
+    </g>
+    <defs><marker id="arg" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <line x1="300" y1="215" x2="418" y2="240" stroke="#2f9e44" stroke-width="1.6" marker-end="url(#arg)"/>
+    <text x="360" y="245" text-anchor="middle" font-size="10" fill="#2b8a3e">wake</text>
+  </svg>
+  <figcaption><b>그림 14-3.</b> Order violation. (위) Thread 2가 먼저 실행되면 <code>mThread</code>가 null → 버그. (아래) <b>condition variable</b>로 해결: Thread 2는 <code>mtInit</code>이 0이면 <b>while + cond_wait</b>로 대기, Thread 1이 초기화 후 <b>cond_signal</b>로 깨움.</figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span>"올바른 CV 프로그래밍: ① <b>while loop</b> 안에서 cond_wait(if 아님!) ② wait·signal·조건 세팅을 <b>같은 mutex의 critical section</b>으로 묶어 atomicity 보장. 이건 지난 시간(13장)에 누누이 강조한 것."</div>
+  <div class="box note"><span class="bl"></span><b>두 실행 순서 모두 안전:</b> ⓐ Thread 1이 먼저 → <code>mtInit=1</code> 세팅 후 signal(대기자 없으면 그냥 무시됨). 이후 Thread 2는 <code>mtInit==1</code>이라 while에 안 들어가고 통과. ⓑ Thread 2가 먼저 → <code>mtInit==0</code>이라 while 진입·cond_wait로 block. Thread 1이 세팅+signal → 깨어나 재검사, <code>mtInit==1</code>이라 통과.</div>
+  <div class="box confuse"><span class="bl"></span><b>atomicity vs order 구분:</b> Atomicity = "한 덩어리로 묶였어야 할 게 끼어들기 당함"(check↔use 사이 침입). Order = "A 다음 B여야 하는데 B가 먼저 일어남"(초기화↔사용 순서). 둘 다 증상은 null 역참조일 수 있으나 <b>원인이 다르고 해법도 다르다(lock vs CV)</b>.</div>
+</section>
+
+<!-- ============ 4. Deadlock 정의 ============ -->
+<section id="dl">
+  <h2><span class="ic">④</span> Deadlock(교착 상태)이란</h2>
+  <div class="sec-lead">서로가 서로에게 꼬리에 꼬리를 무는 의존성(circular dependency)으로 <b>아무도 진전을 못 하는</b> 상태.</div>
+
+  <div class="box def"><span class="bl"></span><b>Deadlock(교착 상태)</b> = 둘 이상의 thread/process가 서로가 가진 리소스를 기다려, <b>아무도 더 이상 진행하지 못하는</b> 상태. 의존성이 <b>circular(원형)</b>으로 닫혀버린 것.</div>
+
+  <div class="box ex"><span class="bl"></span><b>교통 예(교과서 그림):</b> 4거리 교차로에서 차들이 꼬리에 꼬리를 물어, 각 차가 진행하려면 앞 차가 빠져야 하는데 그 의존성이 <b>circular wait</b>를 이뤄 아무도 못 나감.<br><b>Dining philosophers(식사하는 철학자):</b> 모두가 왼쪽 포크를 집고 나면, 오른쪽 포크는 옆 사람이 들고 있어 서로 무한정 기다림 → 아무도 스파게티를 못 먹음.</div>
+
+  <div class="box key"><span class="bl"></span><b>Lock으로 본 deadlock:</b> Thread 1 = <code>lock(A); lock(B); …; unlock</code>. Thread 2 = <code>lock(B); lock(A); …; unlock</code>. <b>엇갈린 순서</b>가 문제.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 320" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <!-- threads code -->
+    <rect x="30" y="34" width="270" height="120" rx="8" fill="#eaf0ff" stroke="#3a5bd9"/>
+    <rect x="420" y="34" width="270" height="120" rx="8" fill="#fdecec" stroke="#e03131"/>
+    <text x="165" y="28" text-anchor="middle" font-weight="700" fill="#28409b">Thread 1</text>
+    <text x="555" y="28" text-anchor="middle" font-weight="700" fill="#c92a2a">Thread 2</text>
+    <g font-family="monospace" font-size="12.5" fill="#1f2733">
+      <text x="45" y="62">lock(A);   ① 잡음</text>
+      <text x="45" y="86">lock(B);   ③ 대기…</text>
+      <text x="45" y="110">  // work</text>
+      <text x="45" y="134">unlock(B); unlock(A);</text>
+      <text x="435" y="62">lock(B);   ② 잡음</text>
+      <text x="435" y="86">lock(A);   ④ 대기…</text>
+      <text x="435" y="110">  // work</text>
+      <text x="435" y="134">unlock(A); unlock(B);</text>
+    </g>
+    <!-- wait graph -->
+    <circle cx="240" cy="240" r="34" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="2"/><text x="240" y="238" text-anchor="middle" font-weight="700" fill="#28409b">T1</text><text x="240" y="254" text-anchor="middle" font-size="10" fill="#46505f">holds A</text>
+    <circle cx="480" cy="240" r="34" fill="#fdecec" stroke="#e03131" stroke-width="2"/><text x="480" y="238" text-anchor="middle" font-weight="700" fill="#c92a2a">T2</text><text x="480" y="254" text-anchor="middle" font-size="10" fill="#46505f">holds B</text>
+    <defs><marker id="ard" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#e8590c"/></marker></defs>
+    <path d="M274,228 C340,205 410,205 446,226" fill="none" stroke="#e8590c" stroke-width="2.2" marker-end="url(#ard)"/>
+    <text x="360" y="200" text-anchor="middle" font-size="11.5" fill="#e8590c">T1 waits for B (held by T2)</text>
+    <path d="M446,256 C410,278 340,278 276,256" fill="none" stroke="#e8590c" stroke-width="2.2" marker-end="url(#ard)"/>
+    <text x="360" y="298" text-anchor="middle" font-size="11.5" fill="#e8590c">T2 waits for A (held by T1)</text>
+    <text x="360" y="245" text-anchor="middle" font-size="13" font-weight="700" fill="#c92a2a">CYCLE → deadlock</text>
+  </svg>
+  <figcaption><b>그림 14-4.</b> 두 thread가 lock A·B를 <b>엇갈린 순서</b>로 잡음. T1이 A를, T2가 B를 잡은 뒤 서로 상대의 lock을 기다려(③④) <b>서로 의존 cycle</b> 형성 → deadlock. T1을 다 돌리고 T2를 돌리면(직렬 실행) 문제 없음 — <b>특정 interleaving에서만</b> 발생.</figcaption>
+  </figure>
+
+  <h3>시스템 모델링</h3>
+  <div class="box note"><span class="bl"></span>리소스 <b>R₁…R_m</b>(m종류). 리소스는 lock, 메모리 space, CPU cycle, 이벤트 등 무엇이든 될 수 있다. 각 리소스 타입은 <b>인스턴스 W개</b>(lock은 보통 1개, 메모리는 페이지로 여러 개). 프로세스는 리소스를 <b>request → use → release</b> 순으로 사용.</div>
+</section>
+
+<!-- ============ 5. 4대 필요조건 ============ -->
+<section id="cond">
+  <h2><span class="ic">⑤</span> Deadlock 발생의 4대 필요조건 ★★★</h2>
+  <div class="sec-lead">교수님이 "꼭 기억하라"고 가장 강조한 부분. <b>네 가지가 모두 성립해야</b> deadlock이 가능. <b>필요조건이지 충분조건이 아니다.</b></div>
+
+  <div class="box prof"><span class="bl"></span>"deadlock의 <b>필요 조건(necessary condition)</b>이다. 필요조건이 만족한다고 <b>꼭 deadlock이 발생하는 건 아니다</b>. 하지만 deadlock이 발생했다면 이 조건들이 충족돼 있을 여지가 있다. 4가지 — <b>여러분 꼭 기억하세요.</b>"</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>필요조건</th><th>뜻</th><th>예 / 설명</th><th>이걸 깨면(Prevention)</th></tr>
+    <tr><td>1. Mutual Exclusion<br>(상호 배제)</td><td>리소스를 <b>동시에 한 명만</b> 사용 가능(non-shareable)</td><td>lock·critical section처럼 동시에 하나만. read-only면 ME 불필요</td><td class="ok">lock 안 쓰기 → <b>atomic instruction(CAS) · lock-free</b></td></tr>
+    <tr><td>2. Hold-and-wait<br>(점유 대기)</td><td>리소스를 <b>hold한 채</b> 다른 리소스를 <b>wait</b></td><td>A를 잡은 상태에서 B를 기다림(엇갈림 코드의 2번째 줄)</td><td class="ok">요청 시 가진 게 없게 / 필요한 lock을 <b>한 번에 다 잡기</b>(meta-lock)</td></tr>
+    <tr><td>3. No preemption<br>(비선점)</td><td>리소스는 <b>스스로 release할 때만</b> 놓음(강제 회수 X)</td><td>non-preemptive scheduling을 일반화. 강제 release는 correctness 깨짐</td><td class="ok"><b>TryLock</b>으로 못 잡으면 가진 것도 놓고 재시도(자발적 선점)</td></tr>
+    <tr><td>4. Circular wait<br>(순환 대기)</td><td>P₀→P₁→…→P₀ 처럼 <b>대기 의존성이 원형</b></td><td>P₀가 P₁이 든 리소스를, P₁이 P₂가 든 리소스를… 닫힌 고리</td><td class="ok"><b>Lock Ordering(total ordering)</b> — 실무 핵심!</td></tr>
+  </table></div>
+
+  <figure>
+  <svg viewBox="0 0 560 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <text x="280" y="24" text-anchor="middle" font-size="13.5" font-weight="700" fill="#c92a2a">4가지가 모두(AND) 성립 → deadlock 가능</text>
+    <g text-anchor="middle">
+      <rect x="20" y="50" width="120" height="58" rx="10" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.5"/><text x="80" y="76" font-weight="700" fill="#28409b">Mutual</text><text x="80" y="94" font-weight="700" fill="#28409b">Exclusion</text>
+      <rect x="160" y="50" width="120" height="58" rx="10" fill="#fff4e0" stroke="#f08c00" stroke-width="1.5"/><text x="220" y="76" font-weight="700" fill="#b5510a">Hold-and</text><text x="220" y="94" font-weight="700" fill="#b5510a">-wait</text>
+      <rect x="300" y="50" width="120" height="58" rx="10" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.5"/><text x="360" y="76" font-weight="700" fill="#2b8a3e">No</text><text x="360" y="94" font-weight="700" fill="#2b8a3e">preemption</text>
+      <rect x="440" y="50" width="110" height="58" rx="10" fill="#f1ecfe" stroke="#7048e8" stroke-width="1.5"/><text x="495" y="76" font-weight="700" fill="#5f3dc4">Circular</text><text x="495" y="94" font-weight="700" fill="#5f3dc4">wait</text>
+    </g>
+    <text x="138" y="84" font-size="16" font-weight="800" fill="#46505f">＋</text>
+    <text x="285" y="84" font-size="16" font-weight="800" fill="#46505f">＋</text>
+    <text x="427" y="84" font-size="16" font-weight="800" fill="#46505f">＋</text>
+    <line x1="280" y1="120" x2="280" y2="150" stroke="#46505f" stroke-width="1.5"/>
+    <rect x="180" y="150" width="200" height="40" rx="8" fill="#fdecec" stroke="#e03131" stroke-width="2"/><text x="280" y="175" text-anchor="middle" font-weight="800" fill="#c92a2a">DEADLOCK 가능</text>
+    <text x="280" y="220" text-anchor="middle" font-size="12.5" fill="#2b8a3e" font-weight="700">⇒ 단 하나라도 깨면(NOT) deadlock 발생 불가 = Prevention의 핵심</text>
+    <text x="280" y="240" text-anchor="middle" font-size="11.5" fill="#c92a2a">※ 필요조건 — 4개 다 있어도 항상 발생하는 건 아님(충분조건 아님)</text>
+  </svg>
+  <figcaption><b>그림 14-5.</b> 4대 필요조건은 <b>AND</b>로 묶임 — 모두 성립해야 deadlock 가능. 따라서 <b>단 하나만 깨도</b> deadlock은 원천 차단(prevention). 반대로 4개가 다 만족돼도 interleaving에 따라 발생 안 할 수 있음(필요조건일 뿐).</figcaption>
+  </figure>
+
+  <div class="box trap"><span class="bl"></span><b>최빈출 함정 ① (필요 vs 충분):</b> "4대 조건이 모두 성립하면 <b>반드시(항상)</b> deadlock이 발생한다" → <b>X</b>. 이들은 <b>필요조건</b>이라 만족해도 발생 안 할 수 있다. 발생하려면 거기에 더해 나쁜 timing(interleaving)이 겹쳐야 한다.<br>
+  <b>함정 ② (모두 vs 일부):</b> "4개 중 <b>하나만 성립</b>해도 deadlock이 발생한다" → <b>X</b>. <b>네 가지가 모두</b> 성립해야 가능.<br>
+  <b>함정 ③ (개수·이름):</b> 조건은 정확히 <b>4개</b>(ME / Hold-and-wait / No preemption / Circular wait). "Mutual exclusion이 깨지면 deadlock"처럼 방향 바꿔치기 주의.</div>
+</section>
+
+<!-- ============ 6. RAG ============ -->
+<section id="rag">
+  <h2><span class="ic">⑥</span> Resource-Allocation Graph (RAG)</h2>
+  <div class="sec-lead">리소스 사용 상태를 그래프로 모델링 → cycle 유무로 deadlock 판정.</div>
+
+  <div class="box def"><span class="bl"></span><b>RAG</b> = vertex + edge 그래프. <b>Vertex</b>: 프로세스(○) + 리소스 타입(□, 안의 점 = instance 개수). <b>Edge 2종</b>: <b>Request edge</b>(프로세스→리소스, "요청 중") · <b>Assignment edge</b>(리소스→프로세스, "할당됨").</div>
+
+  <figure>
+  <svg viewBox="0 0 720 300" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <defs><marker id="are" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L9,3 L0,6 z" fill="#46505f"/></marker></defs>
+    <!-- LEFT: cycle = deadlock (single instance) -->
+    <text x="180" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#c92a2a">cycle + 인스턴스 1개 → DEADLOCK</text>
+    <circle cx="90" cy="80" r="26" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.8"/><text x="90" y="85" text-anchor="middle" font-weight="700">P1</text>
+    <circle cx="270" cy="80" r="26" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.8"/><text x="270" y="85" text-anchor="middle" font-weight="700">P2</text>
+    <rect x="64" y="180" width="52" height="52" fill="#fff4e0" stroke="#f08c00" stroke-width="1.8"/><text x="90" y="172" text-anchor="middle" font-size="12" fill="#b5510a">R1</text><circle cx="90" cy="206" r="4" fill="#b5510a"/>
+    <rect x="244" y="180" width="52" height="52" fill="#fff4e0" stroke="#f08c00" stroke-width="1.8"/><text x="270" y="172" text-anchor="middle" font-size="12" fill="#b5510a">R2</text><circle cx="270" cy="206" r="4" fill="#b5510a"/>
+    <!-- R1 -> P1 assign ; P1 -> R2 request ; R2 -> P2 assign ; P2 -> R1 request -->
+    <line x1="90" y1="178" x2="90" y2="108" stroke="#46505f" stroke-width="1.6" marker-end="url(#are)"/>
+    <line x1="112" y1="90" x2="246" y2="190" stroke="#46505f" stroke-width="1.6" marker-end="url(#are)"/>
+    <line x1="270" y1="178" x2="270" y2="108" stroke="#46505f" stroke-width="1.6" marker-end="url(#are)"/>
+    <line x1="248" y1="90" x2="114" y2="190" stroke="#46505f" stroke-width="1.6" marker-end="url(#are)"/>
+    <text x="180" y="280" text-anchor="middle" font-size="11" fill="#46505f">assign: R→P · request: P→R</text>
+    <line x1="360" y1="40" x2="360" y2="290" stroke="#d3dbe8"/>
+    <!-- RIGHT: cycle but multi-instance = maybe no deadlock -->
+    <text x="540" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="#2b8a3e">cycle + 인스턴스 여러 개 → 발생 안 할 수도</text>
+    <circle cx="450" cy="80" r="24" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.8"/><text x="450" y="85" text-anchor="middle" font-weight="700">P1</text>
+    <circle cx="630" cy="80" r="24" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.8"/><text x="630" y="85" text-anchor="middle" font-weight="700">P3</text>
+    <circle cx="540" cy="250" r="24" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.8"/><text x="540" y="255" text-anchor="middle" font-weight="700">P2</text>
+    <rect x="514" y="120" width="52" height="40" fill="#fff4e0" stroke="#f08c00" stroke-width="1.8"/><text x="540" y="113" text-anchor="middle" font-size="12" fill="#b5510a">R</text>
+    <circle cx="528" cy="140" r="4" fill="#b5510a"/><circle cx="552" cy="140" r="4" fill="#b5510a"/>
+    <line x1="516" y1="135" x2="468" y2="95" stroke="#46505f" stroke-width="1.5" marker-end="url(#are)"/>
+    <line x1="564" y1="135" x2="612" y2="95" stroke="#46505f" stroke-width="1.5" marker-end="url(#are)"/>
+    <line x1="528" y1="226" x2="534" y2="162" stroke="#46505f" stroke-width="1.5" marker-end="url(#are)"/>
+    <text x="540" y="295" text-anchor="middle" font-size="11" fill="#2b8a3e">P2가 끝나면 R 가용 → 고리 풀림</text>
+  </svg>
+  <figcaption><b>그림 14-6.</b> RAG로 deadlock 판정. (좌) 리소스가 <b>인스턴스 1개</b>씩이고 cycle이 닫히면 deadlock. (우) cycle이 있어도 리소스에 <b>인스턴스가 여러 개</b>면, 한 프로세스가 끝나 release하면 고리가 풀려 deadlock이 안 생길 수 있다.</figcaption>
+  </figure>
+
+  <div class="box key"><span class="bl"></span><b>RAG 판정 규칙 (외우기):</b>
+    <ul>
+      <li><b>cycle 없음</b> → deadlock <b>확실히 없음</b>.</li>
+      <li><b>cycle 있음 + 각 리소스 인스턴스 1개</b> → <b>deadlock</b>.</li>
+      <li><b>cycle 있음 + 인스턴스 여러 개</b> → deadlock일 수도, <b>아닐 수도</b>(상황에 따라).</li>
+    </ul>
+  </div>
+  <div class="box trap"><span class="bl"></span><b>함정:</b> "RAG에 cycle이 있으면 <b>항상</b> deadlock이다" → <b>X</b>(multi-instance면 아닐 수 있음). 단, "cycle이 없으면 deadlock이 없다"는 <b>O</b>(이건 확실). 즉 <b>cycle은 deadlock의 필요조건</b>이지 충분조건이 아니다(single-instance에서만 충분).</div>
+</section>
+
+<!-- ============ 7. 4가지 접근 ============ -->
+<section id="approach">
+  <h2><span class="ic">⑦</span> Deadlock에 대한 4가지 접근법</h2>
+  <div class="sec-lead">deadlock을 다루는 전략은 총 4가지. 강의는 그중 <b>Prevention</b>을 집중 설명.</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>접근</th><th>시점/방식</th><th>설명</th><th>비고</th></tr>
+    <tr><td>Prevention<br>(예방)</td><td>코드 작성 단계</td><td>4대 필요조건 중 <b>하나라도 성립 못 하게</b> 프로그래밍 → 애초에 발생 불가</td><td class="ok"><b>강의 집중 설명</b>. 가장 실용적</td></tr>
+    <tr><td>Avoidance<br>(회피)</td><td>런타임 자원 할당 시</td><td>리소스 할당 상태를 추적, deadlock 갈 것 같으면 request를 <b>승인 안 함</b>(safe state 유지)</td><td>예: Banker's algorithm(강의 미설명)</td></tr>
+    <tr><td>Detection &amp; Recovery</td><td>발생 후</td><td>deadlock을 <b>인지</b>한 뒤 프로세스 종료/lock 강제 release 등으로 <b>recovery</b></td><td>적극 예방은 안 함</td></tr>
+    <tr><td>Ignore<br>(무시 = ostrich)</td><td>아무것도 안 함</td><td>deadlock 나든 말든 신경 안 씀. 나면 사용자가 프로세스 종료·재실행</td><td class="no"><b>많은 범용 OS가 채택</b>(타조 알고리즘)</td></tr>
+  </table></div>
+
+  <div class="box prof"><span class="bl"></span>"공교롭게도 <b>많은 범용 운영체제는 Ignore</b>를 택한다. 커널에 버그로 deadlock이 나면 그냥 멈추고, 시스템적으로 딱히 해결 안 한다. 하지만 <b>개별 프로그램</b> 입장에선 자기 SW가 deadlock나면 멈추니까, SW 품질을 위해 <b>스스로 prevention</b>하는 게 중요하다. 그래서 이 강의는 prevention을 강조한다."</div>
+  <div class="box note"><span class="bl"></span>'Ignore' 접근을 <b>ostrich algorithm(타조 알고리즘)</b>이라 부른다 — 머리를 모래에 박고 문제를 외면한다는 비유.</div>
+</section>
+
+<!-- ============ 8. Prevention ============ -->
+<section id="prevent">
+  <h2><span class="ic">⑧</span> Deadlock Prevention — 4조건 각각 깨기</h2>
+  <div class="sec-lead">4대 필요조건 중 하나만 깨면 deadlock은 발생할 수 없다. 조건별로 깨는 기법.</div>
+
+  <h3>(1) Mutual Exclusion 깨기 — lock을 없애라 (CAS / lock-free)</h3>
+  <div class="box def"><span class="bl"></span>ME는 <b>수정(write)</b>할 때 필요. <b>read-only</b> 공유 데이터엔 critical section을 만들지 말 것. 어쩔 수 없이 mutually-exclusive해야 하면, lock 대신 <b>atomic instruction</b>으로 ME 자체를 우회.</div>
+  <div class="box ex"><span class="bl"></span><b>compare-and-swap(CAS)으로 atomic add:</b> old 값을 읽어두고, "메모리가 <b>여전히 old일 때만</b> old+amount로 교체"를 CAS로 시도. 누가 끼어들어 값이 바뀌었으면 CAS 실패(0 반환) → while로 <b>재시도</b>. 성공하면(1 반환) atomic하게 쓴 셈.</div>
+  <figure>
+  <svg viewBox="0 0 640 150" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="12.5">
+    <rect x="20" y="18" width="600" height="116" rx="10" fill="#f1ecfe" stroke="#7048e8" stroke-width="1.5"/>
+    <text x="35" y="44" fill="#5f3dc4">void add(int *value, int amount) {</text>
+    <text x="35" y="68" fill="#1f2733">  do {</text>
+    <text x="35" y="92" fill="#1f2733">    int old = *value;                      // old 읽기</text>
+    <text x="35" y="116" fill="#1f2733">  } while (!CompareAndSwap(value, old, old+amount));</text>
+  </svg>
+  <figcaption><b>그림 14-7.</b> CAS 기반 lock-free add. lock(ME) 없이 atomicity 확보. load-linked/store-conditional로 lock을 구현하던 방식과 구조가 같다. CAS 실패 시 while 재시도.</figcaption>
+  </figure>
+  <div class="box tip"><span class="bl"></span><b>lock-free / wait-free algorithm:</b> 더 복잡한 자료구조도 가능. 예: <b>concurrent linked-list insert</b> — 새 노드의 next를 head로 세팅(local 작업)한 뒤, head를 "내가 아는 head일 때만 내 노드로 교체"하는 CAS로 push. 실패하면 retry. → lock 없이 head 갱신.</div>
+  <div class="box trap"><span class="bl"></span><b>함정/한계:</b> "lock-free로 <b>모든</b> ME를 제거할 수 있다" → <b>X</b>. 복잡한 자료구조에선 lock-free가 비현실적이라 결국 lock을 써야 한다. "가급적 lock을 줄여라"가 메시지이지 "항상 없앨 수 있다"가 아님.</div>
+
+  <h3>(2) Hold-and-wait 깨기 — 한꺼번에 다 잡기 (meta-lock)</h3>
+  <div class="box def"><span class="bl"></span>방법 둘: ① 리소스를 <b>요청할 때 가진 게 하나도 없게</b> 만들기. ② 필요한 리소스를 <b>전부 한 번에</b> 할당받고 나서야 실행(하나 잡고 좀 하다 또 잡고 X).</div>
+  <div class="box ex"><span class="bl"></span><b>Meta-lock 기법:</b> L1·L2 둘 다 필요한 critical section이면, lock들을 개별로 잡지 말고 <b>"lock을 잡기 위한 lock(meta lock = prevention lock)"</b>을 먼저 잡고 그 안에서 L1, L2를 잡는다. → lock 획득 구간 자체가 atomic해져, <b>잡으면 다 잡고 못 잡으면 하나도 안 잡은</b> 상태. meta-lock에서 block돼 있으면 어떤 리소스 lock도 안 쥐고 있음 → hold-and-wait 소멸.</div>
+  <figure>
+  <svg viewBox="0 0 620 130" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="12.5">
+    <rect x="20" y="16" width="580" height="100" rx="10" fill="#fff4e0" stroke="#f08c00" stroke-width="1.5"/>
+    <text x="35" y="42" fill="#b5510a">lock(prevention);   // meta-lock: lock 획득 구간 보호</text>
+    <text x="35" y="64" fill="#1f2733">  lock(L1);</text>
+    <text x="35" y="86" fill="#1f2733">  lock(L2);          // 여기 오면 L1·L2 둘 다 보유</text>
+    <text x="35" y="108" fill="#b5510a">unlock(prevention);</text>
+  </svg>
+  <figcaption><b>그림 14-8.</b> meta-lock으로 hold-and-wait 제거 — L1·L2를 한 atomic 구간에서 잡으므로 "하나만 쥔 채 대기" 상태가 안 생긴다. (다른 코드가 L1만, 또는 L2만 잡는 경우와 함께 돌아도 안전: 그쪽엔 hold-and-wait가 없으므로.)</figcaption>
+  </figure>
+
+  <h3>(3) No preemption 깨기 — TryLock으로 자발적 양보</h3>
+  <div class="box def"><span class="bl"></span>리소스를 <b>자발적으로 release</b>하게(= voluntary preemption) 만들어 deadlock-safe하게. 단, 시스템이 lock을 <b>강제로</b> 뺏는 건 critical section을 깨 correctness를 망치므로 안 됨. 대신 <b>스스로 놓도록</b> 코딩.</div>
+  <div class="box ex"><span class="bl"></span><b>TryLock:</b> 일반 <code>lock()</code>은 잡힐 때까지 block. <code>TryLock()</code>은 시도만 — 성공/실패를 <b>반환값</b>으로 알려줌. lock A를 잡고 <code>TryLock(B)</code>가 실패하면(-1), <b>A도 release하고 처음으로 돌아가 재시도</b>. → "잡은 채 무한 대기"가 안 생김.</div>
+  <figure>
+  <svg viewBox="0 0 600 150" xmlns="http://www.w3.org/2000/svg" font-family="monospace" font-size="12.5">
+    <rect x="20" y="16" width="560" height="120" rx="10" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.5"/>
+    <text x="35" y="42" fill="#2b8a3e">top:</text>
+    <text x="35" y="64" fill="#1f2733">  lock(A);</text>
+    <text x="35" y="86" fill="#1f2733">  if (TryLock(B) == -1) {   // B 못 잡으면</text>
+    <text x="35" y="108" fill="#c92a2a">    unlock(A); goto top;    // A도 놓고 재시도</text>
+    <text x="35" y="130" fill="#1f2733">  }                          // 둘 다 잡았으면 진행</text>
+  </svg>
+  <figcaption><b>그림 14-9.</b> TryLock으로 no-preemption 깨기 — 두 번째 lock을 못 잡으면 첫 lock도 자발적으로 놓고 retry. (주의: livelock 가능 — 둘이 계속 동시에 양보·재시도. 보통 backoff로 완화.)</figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span>"실제로 복잡한 multi-thread SW를 짜다 보면 이런 코딩을 정말 하게 된다. lock을 강제 release하면 그 lock으로 보호하던 critical section이 lock 없이 돌게 돼 race가 나니까, <b>강제 회수는 안 되고</b> 자발적 release로 풀어야 한다."</div>
+</section>
+
+<!-- ============ 9. Lock Ordering ============ -->
+<section id="ordering">
+  <h2><span class="ic">⑨</span> (4) Circular Wait 깨기 — Lock Ordering ★ 실무 핵심</h2>
+  <div class="sec-lead">모든 lock 요청에 <b>total ordering</b>을 부여 → 잡는 순서를 전 thread가 동일하게 강제 → circular wait 소멸.</div>
+
+  <div class="box def"><span class="bl"></span><b>Lock Ordering(total ordering):</b> 시스템의 모든 lock에 전역 순서를 정하고, <b>모든 thread가 항상 그 순서대로</b> lock을 잡게 강제. 예: 항상 A→B 순. 그러면 한쪽은 A→B, 다른 쪽은 B→A 식의 엇갈림이 없어져 <b>cycle이 생길 수 없다</b>.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 240" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12.5">
+    <!-- BEFORE -->
+    <text x="180" y="24" text-anchor="middle" font-weight="700" fill="#c92a2a">✗ 엇갈림 (A→B vs B→A)</text>
+    <text x="90" y="56" text-anchor="middle" font-family="monospace" font-size="12" fill="#28409b">T1: A→B</text>
+    <text x="270" y="56" text-anchor="middle" font-family="monospace" font-size="12" fill="#c92a2a">T2: B→A</text>
+    <circle cx="90" cy="120" r="26" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="1.8"/><text x="90" y="125" text-anchor="middle" font-weight="700">T1</text>
+    <circle cx="270" cy="120" r="26" fill="#fdecec" stroke="#e03131" stroke-width="1.8"/><text x="270" y="125" text-anchor="middle" font-weight="700">T2</text>
+    <defs><marker id="aro" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#e8590c"/></marker></defs>
+    <path d="M116,108 C160,90 200,90 244,108" fill="none" stroke="#e8590c" stroke-width="2" marker-end="url(#aro)"/>
+    <path d="M244,132 C200,150 160,150 116,132" fill="none" stroke="#e8590c" stroke-width="2" marker-end="url(#aro)"/>
+    <text x="180" y="185" text-anchor="middle" font-size="13" font-weight="700" fill="#c92a2a">CYCLE → deadlock</text>
+    <line x1="360" y1="30" x2="360" y2="220" stroke="#d3dbe8"/>
+    <!-- AFTER -->
+    <text x="540" y="24" text-anchor="middle" font-weight="700" fill="#2b8a3e">✓ Lock Ordering (모두 A→B)</text>
+    <text x="450" y="56" text-anchor="middle" font-family="monospace" font-size="12" fill="#2b8a3e">T1: A→B</text>
+    <text x="630" y="56" text-anchor="middle" font-family="monospace" font-size="12" fill="#2b8a3e">T2: A→B</text>
+    <circle cx="450" cy="120" r="26" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.8"/><text x="450" y="125" text-anchor="middle" font-weight="700">T1</text>
+    <circle cx="630" cy="120" r="26" fill="#e8f8ec" stroke="#2f9e44" stroke-width="1.8"/><text x="630" y="125" text-anchor="middle" font-weight="700">T2</text>
+    <defs><marker id="arg2" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <path d="M476,118 C520,108 560,108 604,118" fill="none" stroke="#2f9e44" stroke-width="2" marker-end="url(#arg2)"/>
+    <text x="540" y="160" text-anchor="middle" font-size="11.5" fill="#2b8a3e">한 명이 A·B 다 잡고 끝냄 → 직렬화</text>
+    <text x="540" y="185" text-anchor="middle" font-size="13" font-weight="700" fill="#2b8a3e">cycle 불가 → no deadlock</text>
+  </svg>
+  <figcaption><b>그림 14-10.</b> Lock ordering으로 cycle 제거. 엇갈림(좌)이면 deadlock 가능. 모든 thread가 같은 순서(A→B)로 잡으면(우) 한쪽이 A를 먼저 확보→끝까지 진행→release, 다른 쪽은 그 뒤 진행. 순환 의존이 닫히지 않는다.</figcaption>
+  </figure>
+
+  <div class="box prof"><span class="bl"></span>"의외로 쉬워 보여도, <b>많은 실제 소프트웨어가 바로 이 방법</b>으로 deadlock을 막는다. 대규모 프로그램은 lock이 너무 많아 어디서 deadlock이 날지 일일이 통제하기 어렵다. 그래서 <b>'이 리소스들은 이 순서로 lock을 잡으세요'를 문서로 만든다.</b> <b>Linux 커널</b>의 lock ordering 문서가 그 예 — 여러 object의 lock을 layer 간에 어떤 순서로 잡아야 하는지 규정한다."</div>
+
+  <div class="box key"><span class="bl"></span><b>중요 포인트:</b> lock ordering은 <b>hold-and-wait는 그대로 허용</b>한다(A 잡고 B 기다림은 여전히 일어남). <b>circular wait만</b> 제거한다. 다른 3조건은 그대로 두고 순서만 강제하는, <b>가장 현실적인 prevention</b>.</div>
+  <div class="box trap"><span class="bl"></span><b>함정:</b> "lock ordering은 hold-and-wait 조건을 깬다" → <b>X</b>. 깨는 건 <b>circular wait</b>. (hold-and-wait를 깨는 건 meta-lock·한꺼번에 잡기.) 조건↔기법 매칭을 정확히.</div>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[★최빈출 O/X]</b> Deadlock 4대 필요조건 = <b>Mutual Exclusion · Hold-and-wait · No preemption · Circular wait</b>. <b>네 가지가 모두</b> 성립해야 가능. "하나만 성립해도 deadlock"은 <b>X</b>.</li>
+    <li><b>[★필요 vs 충분]</b> 4조건은 <b>필요조건</b> — 모두 만족해도 <b>반드시/항상 발생하는 건 아니다</b>. "모두 성립하면 항상 deadlock"은 <b>X</b>.</li>
+    <li><b>[조건↔기법 매칭]</b> ME→atomic/CAS·lock-free / Hold-and-wait→한번에 다 잡기·meta-lock / No preemption→TryLock(자발적 release) / Circular wait→<b>Lock Ordering</b>. 특히 <b>lock ordering이 깨는 건 circular wait</b>(hold-and-wait 아님!).</li>
+    <li><b>[RAG]</b> cycle 없음→deadlock 없음(확실). cycle + single instance→deadlock. cycle + multi instance→발생할 수도/안 할 수도. "cycle이면 항상 deadlock"은 <b>X</b>.</li>
+    <li><b>[버그 판별]</b> Atomicity violation = check↔use 사이 끼어들기(lock으로 해결). Order violation = 초기화↔사용 순서 깨짐(CV로 해결). non-deadlock bug = atomicity+order.</li>
+    <li><b>[4가지 접근]</b> Prevention/Avoidance/Detection&Recovery/Ignore(ostrich). 범용 OS는 보통 <b>Ignore</b>. 강의 강조는 <b>Prevention</b>.</li>
+    <li><b>[코드 해석]</b> CAS-add(실패 시 while 재시도), meta-lock, TryLock+goto top. lock ordering의 Linux 커널 문서화.</li>
+    <li><b>[연구]</b> Lu et al. + Bugzilla 통계. MySQL/Apache/Mozilla/Office. "특정 버그가 압도적"이라 단정 X. non-deadlock(atomicity+order)이 deadlock보다 흔한 편.</li>
+    <li><b>꼭 외울 것:</b> 4조건 정확한 이름·"모두 성립(AND)"·"필요조건". dining philosophers·교차로=circular wait 예시. lock ordering=total ordering=circular wait 제거.</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">함정형·모두/하나</span><span class="qpts">±4</span></div>
+    <div class="qbody">Deadlock의 4대 필요조건(ME, hold-and-wait, no preemption, circular wait) 중 <b>어느 하나라도 성립하면</b> deadlock이 발생할 수 있다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> <b>네 가지가 모두(AND)</b> 성립해야 deadlock이 가능하다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 4조건은 AND로 묶인다. 따라서 하나만 성립하는 걸로는 부족하고, 역으로 <b>하나만 깨도</b> deadlock은 원천 차단된다(prevention의 원리).</div><div class="step"><b>함정</b> "하나라도/하나만"으로 바꿔치기 → 거짓. "모두"가 정답.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">필요 vs 충분</span><span class="qpts">±4</span></div>
+    <div class="qbody">4대 필요조건이 <b>모두 성립하면 반드시(항상) deadlock이 발생</b>한다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 이들은 <b>필요조건</b>이라, 모두 만족해도 deadlock이 발생하지 않을 수 있다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 교수님 강조: "필요조건이 만족한다고 꼭 deadlock이 발생하는 건 아니다." 실제 발생은 나쁜 timing(interleaving)이 추가로 겹쳐야 한다. 예: 엇갈린 lock 코드도 T1을 다 돌리고 T2를 돌리면 deadlock 없음.</div><div class="step"><b>함정</b> "반드시/항상"은 충분조건 진술 → 거짓.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">조건↔기법 매칭</span><span class="qpts">±4</span></div>
+    <div class="qbody"><b>Lock ordering(total ordering)</b>은 deadlock 4조건 중 <b>hold-and-wait</b>를 제거하는 기법이다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> lock ordering이 제거하는 것은 <b>circular wait</b>다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 모든 thread가 같은 순서로 lock을 잡으면 순환 의존(cycle)이 닫히지 않는다. 이때 hold-and-wait(A 잡고 B 대기)는 <b>여전히 허용</b>된다.</div><div class="step"><b>함정</b> hold-and-wait를 깨는 건 "한 번에 다 잡기 / meta-lock". 조건↔기법을 바꿔치기한 진술.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">RAG</span><span class="qpts">±4</span></div>
+    <div class="qbody">Resource-Allocation Graph에 <b>cycle이 존재하면 항상 deadlock</b>이다. 또한 cycle이 없으면 deadlock이 없다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 앞 문장이 거짓. cycle이 있어도 <b>리소스 인스턴스가 여러 개</b>면 deadlock이 아닐 수 있다. (뒤 문장 "cycle 없으면 deadlock 없음"은 참.)</div>
+      <div class="expl"><div class="step"><b>규칙</b> cycle 없음→deadlock 없음(확실). cycle + single instance→deadlock. cycle + multi instance→발생할 수도/안 할 수도. 한 진술이라도 틀리면 전체 X.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 5</span><span class="qtype">접근법</span><span class="qpts">±4</span></div>
+    <div class="qbody">대부분의 범용 운영체제는 deadlock을 <b>적극적으로 prevention 또는 avoidance</b>로 막는 정책을 기본 채택한다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 많은 범용 OS는 <b>Ignore(ostrich algorithm)</b>를 택한다 — deadlock 나면 그냥 두고, 사용자가 종료·재실행.</div>
+      <div class="expl"><div class="step"><b>왜</b> prevention/avoidance는 오버헤드·제약이 커서, OS는 보통 무시하고 개별 SW가 알아서 prevention하게 둔다. 강의가 prevention을 "강조"하는 건 SW 작성자 관점이지 OS 기본 정책이 아니다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 6</span><span class="qtype">버그 타입</span><span class="qpts">±4</span></div>
+    <div class="qbody">Atomicity-violation 버그는 <b>condition variable</b>로, order-violation 버그는 <b>mutex lock</b>으로 해결하는 것이 표준적이다.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 짝이 뒤바뀌었다. <b>Atomicity → lock(mutex)</b>, <b>Order → condition variable</b>.</div>
+      <div class="expl"><div class="step"><b>왜</b> Atomicity = check+use를 한 critical section으로 묶어야 하므로 mutex. Order = "A 끝날 때까지 B 대기, 끝나면 wake"라는 순서/이벤트 대기이므로 CV.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 1</span><span class="qtype">시나리오 판별</span><span class="qpts">+6</span></div>
+    <div class="qbody">다음 각각이 atomicity violation인지 order violation인지 판별하고 이유를 쓰라.<br>(가) <code>if(p) { use(p); }</code>와 <code>p=NULL;</code>이 lock 없이 동시 실행되어 segfault.<br>(나) Thread 2가 <code>obj-&gt;f</code>를 읽는데, obj를 생성하는 Thread 1이 아직 안 돌아 obj가 null이라 segfault.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span>(가) <b>Atomicity violation</b> — check(if p)와 use 사이에 p=NULL이 끼어듦. lock으로 묶어 해결.<br>(나) <b>Order violation</b> — "생성 후 사용" 순서가 안 지켜짐. CV(while+wait / signal)로 해결.</div>
+      <div class="expl"><div class="step"><b>구분 키</b> 같은 데이터에 대한 두 접근이 <b>한 덩어리여야 했는데 끼어들기</b>=atomicity. <b>A가 B보다 먼저여야 하는데 B가 먼저</b>=order. 둘 다 증상은 null 역참조일 수 있다.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 2</span><span class="qtype">조건↔기법 매칭</span><span class="qpts">+8</span></div>
+    <div class="qbody">Deadlock 4대 필요조건을 모두 쓰고, 각 조건을 깨는 prevention 기법을 하나씩 짝지으라.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span>① <b>Mutual Exclusion</b> → atomic instruction(compare-and-swap)·lock-free/wait-free로 lock 제거. ② <b>Hold-and-wait</b> → 필요한 lock을 한 번에 다 잡기(meta-lock), 또는 요청 시 가진 게 없게. ③ <b>No preemption</b> → TryLock으로 못 잡으면 가진 것도 release하고 재시도(자발적 선점). ④ <b>Circular wait</b> → <b>Lock Ordering(total ordering)</b>, 모든 thread가 같은 순서로 lock 획득(Linux 커널 문서화).</div>
+      <div class="expl"><div class="step"><b>주의</b> ③의 강제 release는 correctness를 깨므로 안 됨 → 자발적 release(TryLock). ④는 hold-and-wait를 그대로 둔 채 circular wait만 제거.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답/서술 3</span><span class="qtype">서술·실무</span><span class="qpts">+6</span></div>
+    <div class="qbody">두 thread가 lock A·B를 엇갈린 순서로 잡아 deadlock이 났다. <b>Lock ordering</b>으로 어떻게 막는지, 그리고 대규모 SW(예: Linux 커널)에서 이를 어떻게 실천하는지 서술하라.</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span>모든 리소스(lock)에 전역 순서를 정하고, <b>모든 thread가 항상 그 순서대로</b> 잡게 강제(예: 언제나 A→B). 그러면 한쪽이 A를 먼저 확보→끝까지 진행→release, 다른 쪽은 그 뒤 진행하므로 순환 의존(cycle)이 닫히지 않아 deadlock 불가. 대규모 SW는 lock이 너무 많아 일일이 통제하기 어렵기에, <b>"이 리소스들은 이 순서로 lock을 잡으세요"를 문서화</b>하고 그 규약대로 코딩한다(Linux 커널 lock ordering 문서).</div>
+      <div class="expl"><div class="step"><b>포인트</b> circular wait만 제거하고 나머지 조건은 그대로 → 가장 현실적인 prevention. hold-and-wait는 여전히 허용됨.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum code">코드 1</span><span class="qtype">TryLock 해석</span><span class="qpts">+6</span></div>
+    <div class="qbody">아래 코드는 어떤 deadlock 조건을 깨는가? 그리고 이 코드의 잠재적 문제(부작용)는?
+      <span class="code">top:
+  lock(A);
+  if (TryLock(B) == -1) {
+    unlock(A);
+    goto top;
+  }
+  /* work with A and B */
+  unlock(B); unlock(A);</span></div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span><b>No preemption</b>을 깬다(자발적 선점). B를 못 잡으면 A도 스스로 놓고 재시도하므로, "잡은 채 무한 대기"가 안 생긴다. <b>부작용 = livelock</b>: 두 thread가 계속 동시에 양보·재시도만 반복할 수 있다(진전 없음). backoff(랜덤 대기)로 완화.</div>
+      <div class="expl"><div class="step"><b>왜 강제 release가 아닌가</b> 시스템이 lock을 강제로 뺏으면 critical section이 보호 없이 돌아 race가 난다. 그래서 <b>스스로</b> release하는 자발적 방식만 안전.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum code">코드 2</span><span class="qtype">CAS·lock-free</span><span class="qpts">+6</span></div>
+    <div class="qbody"><code>do { old = *value; } while (!CompareAndSwap(value, old, old+amt));</code> — (a) 어떤 deadlock 조건을 어떻게 깨는가? (b) CAS가 실패하면 무슨 일이 일어나며, 실패는 무엇을 의미하나?</div>
+    <details class="ans"><summary><span>x</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) <b>Mutual Exclusion</b>을 깬다 — lock(ME) 없이 atomic add를 구현(lock-free). (b) CAS 실패 = "메모리 값이 더 이상 old가 아님" = <b>다른 thread가 그새 값을 바꿈</b> → 0 반환 → while로 <b>재시도</b>. 성공하면 1 반환, atomic하게 쓴 셈.</div>
+      <div class="expl"><div class="step"><b>한계</b> 복잡한 자료구조는 lock-free가 비현실적이라 결국 lock을 쓴다. "모든 ME를 제거"는 불가.</div></div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="13_sema_cv.html"><span class="nl">이전</span><span class="nt">← 13. Semaphore & Condition Variable</span></a>
+  <a href="index.html"><span class="nl">처음</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="15_io_hdd.html"><span class="nl">다음</span><span class="nt">15. I/O & HDD →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 14. Concurrency Bugs & Deadlock · 강의 보정 전사 + Concurrency Bugs 표준 지식 종합</div>
+
+</div></body></html>

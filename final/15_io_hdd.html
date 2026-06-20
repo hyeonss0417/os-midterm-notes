@@ -1,0 +1,733 @@
+<!doctype html><html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15. I/O Devices & Hard Disk Drives | OS 기말</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+
+<header class="hero h-disk"><div class="wrap">
+  <span class="kicker">CAS3101 · CHAPTER 15</span>
+  <h1>I/O Devices & Hard Disk Drives</h1>
+  <div class="sub">CPU는 소중한 리소스 — 느린 I/O를 어떻게 효율적으로? 그리고 seek가 지배하는 HDD를 OS는 어떻게 잘 쓰는가</div>
+  <div class="chips"><span>status/command/data register</span><span>PIO vs DMA</span><span>polling vs interrupt</span><span>port- vs memory-mapped</span><span>seek+rotation+transfer</span><span>random vs sequential</span><span>FCFS·SSTF·SCAN·C-SCAN·SPTF</span></div>
+</div></header>
+
+<div class="toc"><div class="wrap">
+  <a href="index.html" class="home">📚 목차</a>
+  <a href="#device">I/O 장치 구조</a>
+  <a href="#axes">제어 3축</a>
+  <a href="#transfer">PIO·DMA</a>
+  <a href="#notify">polling·interrupt</a>
+  <a href="#addr">주소공간</a>
+  <a href="#stack">I/O stack·driver</a>
+  <a href="#bio">blocking·async</a>
+  <a href="#hdd">HDD 구조</a>
+  <a href="#perf">성능·계산</a>
+  <a href="#sched">디스크 스케줄링</a>
+  <a href="#exam">⚠️ 시험포인트</a>
+  <a href="#quiz">📝 문제</a>
+</div></div>
+
+<div class="wrap">
+
+<div class="tldr">
+  <h2>⚡ 한눈에 보기</h2>
+  <ul>
+    <li><b>이 단원 = 6/01(I/O 장치) + 6/08(HDD) 합본.</b> 핵심 철학 = <b>"CPU는 precious resource"</b> → 느린 I/O를 기다리며 CPU를 낭비하지 않게 만드는 것이 OS·하드웨어 설계의 목표.</li>
+    <li><b>I/O 장치 제어의 3축:</b> ① <b>제어</b>(special instruction vs memory-mapped I/O) ② <b>데이터 전송</b>(PIO vs <b>DMA</b>) ③ <b>상태 확인</b>(polling vs <b>interrupt</b>). 각 축은 서로 독립적이다.</li>
+    <li><b>DMA</b> = 데이터를 <b>컨트롤러(device)가 직접</b> 메모리로 옮김(CPU 개입X) → CPU는 free. <b>interrupt</b> = 끝났을 때만 device가 CPU에 notify → polling busy-wait 제거.</li>
+    <li><b>HDD = electromechanical</b>. platter가 RPM으로 회전, arm의 head가 track 이동. <b>I/O time = seek time + rotational latency + transfer time</b>. <b>seek(arm 이동)가 가장 비싸다(ms 단위, 성능 지배).</b></li>
+    <li><b>random access에 취약, sequential access는 준수</b> — random은 매 요청마다 seek+rotation, sequential은 첫 seek 후 transfer만. 대역폭 차이가 <b>수백 배</b>(0.3MB/s vs 105MB/s).</li>
+    <li><b>디스크 스케줄링</b>(큐의 cylinder 요청 순서): FCFS(공정·비효율) → SSTF(최소 seek·<b>starvation</b>) → SCAN/C-SCAN(<b>elevator</b>, rotation 무시) → SPTF(disk 내부, rotation까지 고려).</li>
+  </ul>
+  <p style="margin-top:10px;font-size:13.5px;color:#5f3dc4"><b>🎯 출제 예고:</b> ① PIO vs DMA / polling vs interrupt <b>방향성·정의 O/X 함정</b>(DMA="CPU가 직접" → X) ② DMA·interrupt가 무엇을 절약하는지 서술 ③ <b>disk access time 계산</b>(seek+rotation+transfer, RPM→회전시간) ④ <b>random vs sequential bandwidth 계산</b> ⑤ <b>디스크 스케줄링 총 head 이동거리 계산</b>(FCFS/SSTF/SCAN/C-SCAN) ⑥ port-mapped vs memory-mapped, block vs character, blocking vs async 매칭.</p>
+</div>
+
+<!-- ============ 1. I/O 장치 구조 ============ -->
+<section id="device">
+  <h2><span class="ic">①</span> I/O 장치의 구조 — interface & hidden internals</h2>
+  <div class="sec-lead">현대 컴퓨터는 von Neumann 구조(CPU+memory)에 더해, 옆에 다양한 I/O 장치(GPU·NIC·storage·키보드·모니터)가 붙어 있고, 그들과의 interaction을 OS가 지원해야 한다.</div>
+
+  <div class="box def"><span class="bl"></span><b>I/O subsystem</b> = I/O bridge 아래 I/O bus에 attach된 I/O 장치들. 논리적으로 CPU chip(register file·ALU·bus interface) + main memory(DRAM) + I/O bus(mouse·keyboard·monitor·disk). 요즘은 고속 버스(PCIe 5.0)는 CPU에 직접 attach, 느린 장치는 <b>chipset</b>이 lane 몇 개를 share해서 연결한다.</div>
+
+  <div class="box def"><span class="bl"></span><b>전형적 I/O device</b>는 두 부분: <b>device interface</b>(CPU와의 접점) + <b>hidden internals</b>(내부 제어).
+    <ul>
+      <li><b>interface = register</b> 3종: <b>status</b>(장치 상태 — ready/busy), <b>command</b>(명령 전달), <b>data</b>(데이터 주고받기).</li>
+      <li><b>hidden internals</b>: micro-controller(CPU), memory(DRAM/SRAM), firmware, 그리고 device-specific한 기계적·전자적 부품(HDD의 platter·head 등).</li>
+    </ul>
+  </div>
+
+  <figure>
+  <svg viewBox="0 0 720 270" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="13">
+    <!-- host/CPU -->
+    <rect x="30" y="40" width="160" height="120" rx="8" fill="#eaf0ff" stroke="#3a5bd9" stroke-width="2"/>
+    <text x="110" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#28409b">Host (CPU)</text>
+    <text x="110" y="65" text-anchor="middle" font-size="11.5" fill="#46505f">register file · ALU</text>
+    <text x="110" y="84" text-anchor="middle" font-size="11.5" fill="#46505f">bus interface</text>
+    <text x="110" y="118" text-anchor="middle" font-size="11.5" fill="#46505f">device를 "driving"</text>
+    <text x="110" y="137" text-anchor="middle" font-size="11.5" fill="#46505f">(device driver)</text>
+    <!-- interface registers -->
+    <rect x="280" y="30" width="180" height="100" rx="8" fill="#f1ecfe" stroke="#7048e8" stroke-width="2"/>
+    <text x="370" y="20" text-anchor="middle" font-size="13" font-weight="700" fill="#5f3dc4">Device interface (registers)</text>
+    <g text-anchor="middle" font-size="12">
+      <rect x="295" y="44" width="150" height="22" fill="#fff" stroke="#94a3b8"/><text x="370" y="59">Status (ready/busy)</text>
+      <rect x="295" y="70" width="150" height="22" fill="#fff" stroke="#94a3b8"/><text x="370" y="85">Command</text>
+      <rect x="295" y="96" width="150" height="22" fill="#fff" stroke="#94a3b8"/><text x="370" y="111">Data</text>
+    </g>
+    <!-- hidden internals -->
+    <rect x="280" y="150" width="410" height="95" rx="8" fill="#fff4e0" stroke="#f08c00" stroke-width="2"/>
+    <text x="485" y="170" text-anchor="middle" font-size="13" font-weight="700" fill="#b5510a">Hidden internals</text>
+    <g text-anchor="middle" font-size="11.5" fill="#1f2733">
+      <text x="485" y="192">Micro-controller (CPU) · Memory(DRAM/SRAM) · Firmware</text>
+      <text x="485" y="212">device-specific mechanical/electronic 부품</text>
+      <text x="485" y="232">(HDD: platter·head·arm·spindle / SSD: NAND·controller)</text>
+    </g>
+    <!-- arrows -->
+    <defs><marker id="a1" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#3a5bd9"/></marker></defs>
+    <line x1="190" y1="80" x2="278" y2="80" stroke="#3a5bd9" stroke-width="2.5" marker-end="url(#a1)"/>
+    <line x1="278" y1="95" x2="192" y2="95" stroke="#3a5bd9" stroke-width="2.5" marker-end="url(#a1)"/>
+    <text x="234" y="73" text-anchor="middle" font-size="10.5" fill="#28409b">read status / write cmd·data</text>
+    <line x1="370" y1="130" x2="370" y2="148" stroke="#7048e8" stroke-width="2"/>
+  </svg>
+  <figcaption><b>그림 15-1.</b> CPU(host)는 device의 <b>register(interface)</b>만 조작하고, 그 결과 hidden internals가 실제 기계/전자 동작을 수행한다.</figcaption>
+  </figure>
+  <div class="box prof"><span class="bl"></span>"호스트(host) = CPU예요. I/O 장치를 컨트롤하는 게 호스트죠. 하드디스크면 위에 있는 CPU는 사실 <b>SATA 컨트롤러를 조작</b>하고, 그 컨트롤러가 밑의 하드디스크를 조작하게 만들어요."</div>
+</section>
+
+<!-- ============ 2. 제어 3축 ============ -->
+<section id="axes">
+  <h2><span class="ic">②</span> 장치 제어의 3가지 축 (control · data transfer · status check)</h2>
+  <div class="sec-lead">device를 "제어한다" = 상태를 보고(status check) · 명령을 보내고(control) · 데이터를 주고받는 것(data transfer). 각 축마다 두 가지 방법이 있다.</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>축</th><th>방법 A</th><th>방법 B</th><th>무엇을 정하는가</th></tr>
+    <tr><td><b>Control</b> (제어)</td><td>Special instruction (x86 <code>in</code>/<code>out</code>)</td><td>Memory-mapped I/O (load/store)</td><td>device register에 <b>어떻게 접근</b>하나</td></tr>
+    <tr><td><b>Data transfer</b> (전송)</td><td>Programmed I/O (PIO)</td><td><b>DMA</b></td><td><b>누가 데이터를 옮기나</b></td></tr>
+    <tr><td><b>Status check</b> (확인)</td><td>Polling</td><td><b>Interrupt</b></td><td>상태 변화를 <b>어떻게 아나</b></td></tr>
+  </table></div>
+
+  <div class="box key"><span class="bl"></span><b>세 축은 서로 독립적이다.</b> 시스템 설계자가 각 device 특성에 맞게 조합(hybrid)해서 쓴다. 예: x86 serial device는 special instruction, ARM의 serial device는 memory-mapped를 쓴다 — 둘 다 control 축의 선택일 뿐.</div>
+  <div class="box prof"><span class="bl"></span>"이거 기억을 꼭 해야 돼요. 여러분들이 잘 배우고 가야 되는 게 뭐예요? <b>programmed I/O와 DMA</b> — 데이터 transfer의 방식이죠." (교수님이 가장 강조한 부분.)</div>
+</section>
+
+<!-- ============ 3. PIO vs DMA ============ -->
+<section id="transfer">
+  <h2><span class="ic">③</span> 데이터 전송: Programmed I/O(PIO) vs DMA</h2>
+  <div class="sec-lead">핵심 질문 = <b>"누가 데이터를 옮기나?"</b> CPU(1ns 동작)는 빠르고 I/O(ms 동작)는 수십만 배 느리다. 그 사이 CPU를 어떻게 풀어줄(free) 것인가.</div>
+
+  <div class="box def"><span class="bl"></span><b>Programmed I/O (PIO)</b> = <b>CPU가 직접</b> 데이터 movement에 매번 개입. CPU가 device의 data register에서 <b>한 word 읽어 → 메모리에 한 word 쓰기</b>를 반복. 명령어로 직접 전송하므로 "programmed".</div>
+  <div class="box def"><span class="bl"></span><b>DMA (Direct Memory Access)</b> = <b>device 컨트롤러가 CPU 개입 없이 직접</b> local buffer↔main memory로 데이터 block을 옮김. CPU는 "읽어줘"만 issue하면 <b>free</b>가 되어 다른 일을 하고, <b>block당 interrupt 1번</b>으로 완료를 통지받는다. 고속 I/O를 메모리 속도에 가깝게.</div>
+
+  <div class="box trap"><span class="bl"></span><b>★시험 단골 함정★</b> "DMA는 <b>CPU가 직접</b> 데이터를 메모리로 옮긴다" → <b>X</b>. Direct Memory Access의 주체는 <b>컨트롤러(device)</b>다. <b>"누가 다이렉트하게 메모리를 액세스하는가? = 컨트롤러."</b> PIO가 CPU가 직접 하는 것.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 360" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- ===== PIO (left) ===== -->
+    <text x="180" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#c92a2a">Programmed I/O (PIO)</text>
+    <rect x="60" y="36" width="100" height="40" rx="6" fill="#fdecec" stroke="#e03131" stroke-width="2"/><text x="110" y="56" text-anchor="middle" font-weight="700">CPU</text><text x="110" y="70" text-anchor="middle" font-size="10" fill="#c92a2a">Busy!! (계속 개입)</text>
+    <rect x="60" y="150" width="100" height="36" rx="6" fill="#eaf0ff" stroke="#3a5bd9"/><text x="110" y="172" text-anchor="middle">Memory</text>
+    <rect x="220" y="150" width="110" height="36" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="275" y="166" text-anchor="middle" font-size="11">I/O</text><text x="275" y="180" text-anchor="middle" font-size="11">controller</text>
+    <rect x="240" y="250" width="70" height="36" rx="6" fill="#f1ecfe" stroke="#7048e8"/><text x="275" y="272" text-anchor="middle">Disk</text>
+    <defs><marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#e03131"/></marker>
+    <marker id="ag" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <!-- disk->controller -->
+    <line x1="275" y1="248" x2="275" y2="188" stroke="#94a3b8" stroke-width="1.6"/>
+    <!-- controller->CPU read 1 word -->
+    <line x1="232" y1="150" x2="150" y2="78" stroke="#e03131" stroke-width="2.2" marker-end="url(#ar)"/><text x="205" y="115" font-size="10.5" fill="#c92a2a">(1) read 1 word</text>
+    <!-- CPU->memory write 1 word -->
+    <line x1="110" y1="78" x2="110" y2="148" stroke="#e03131" stroke-width="2.2" marker-end="url(#ar)"/><text x="50" y="120" font-size="10.5" fill="#c92a2a">(2) write 1 word</text>
+    <text x="180" y="318" text-anchor="middle" font-size="11.5" fill="#c92a2a" font-weight="700">→ Repeat! CPU가 매 word마다 답답하게 대기·복사</text>
+    <!-- divider -->
+    <line x1="365" y1="30" x2="365" y2="340" stroke="#cbd3df" stroke-dasharray="4 4"/>
+    <!-- ===== DMA (right) ===== -->
+    <text x="540" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#2b8a3e">DMA</text>
+    <rect x="410" y="36" width="100" height="40" rx="6" fill="#e8f8ec" stroke="#2f9e44" stroke-width="2"/><text x="460" y="56" text-anchor="middle" font-weight="700">CPU</text><text x="460" y="70" text-anchor="middle" font-size="10" fill="#2b8a3e">free! (딴 일 함)</text>
+    <rect x="410" y="150" width="100" height="36" rx="6" fill="#eaf0ff" stroke="#3a5bd9"/><text x="460" y="172" text-anchor="middle">Memory</text>
+    <rect x="575" y="150" width="110" height="36" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="630" y="166" text-anchor="middle" font-size="11">I/O</text><text x="630" y="180" text-anchor="middle" font-size="11">controller</text>
+    <rect x="595" y="250" width="70" height="36" rx="6" fill="#f1ecfe" stroke="#7048e8"/><text x="630" y="272" text-anchor="middle">Disk</text>
+    <line x1="630" y1="248" x2="630" y2="188" stroke="#94a3b8" stroke-width="1.6"/>
+    <!-- CPU issue command -->
+    <line x1="510" y1="50" x2="575" y2="150" stroke="#1971c2" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#a1d)"/>
+    <defs><marker id="a1d" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#1971c2"/></marker></defs>
+    <text x="556" y="100" font-size="10.5" fill="#1971c2">(1) initiate</text>
+    <!-- DMA transfer controller->memory direct -->
+    <line x1="573" y1="168" x2="513" y2="168" stroke="#2f9e44" stroke-width="3" marker-end="url(#ag)"/><text x="543" y="205" text-anchor="middle" font-size="10.5" fill="#2b8a3e">(2) DMA transfer (직접!)</text>
+    <!-- done interrupt controller->CPU -->
+    <line x1="575" y1="150" x2="510" y2="74" stroke="#2f9e44" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#ag)"/><text x="560" y="125" font-size="10.5" fill="#2b8a3e">(3) interrupt: done</text>
+    <text x="540" y="318" text-anchor="middle" font-size="11.5" fill="#2b8a3e" font-weight="700">→ block당 interrupt 1번. CPU는 그동안 free</text>
+  </svg>
+  <figcaption><b>그림 15-2.</b> PIO는 CPU가 word마다 read→write 반복(busy). DMA는 컨트롤러가 직접 memory로 옮기고 CPU는 free → block 완료 시 interrupt 1번.</figcaption>
+  </figure>
+
+  <div class="box note"><span class="bl"></span><b>PIO/DMA(데이터 전송)와 polling/interrupt(상태 확인)는 직접 관련 없는 독립 축이다.</b> DMA를 쓰면서 완료를 polling으로 기다릴 수도, interrupt로 받을 수도 있다. "PIO=data transfer 방식, polling/interrupt=notification 방식."</div>
+</section>
+
+<!-- ============ 4. polling vs interrupt ============ -->
+<section id="notify">
+  <h2><span class="ic">④</span> 상태 확인: Polling vs Interrupt</h2>
+  <div class="sec-lead">device가 일을 다 했는지(상태 변화)를 CPU가 어떻게 알 것인가. 두 방법의 차이 = "CPU cycle을 낭비하느냐".</div>
+
+  <div class="box def"><span class="bl"></span><b>Polling</b> = CPU(kernel)가 몇 cycle마다 device의 <b>status register를 while 루프로 반복해서 읽어</b> busy→ready로 바뀌었는지 확인. = I/O 완료를 <b>busy-waiting</b>. → <b>소중한 CPU cycle 낭비.</b></div>
+  <div class="box def"><span class="bl"></span><b>Interrupt</b> = device가 I/O 완료 시 CPU에 <b>notify</b>하는 <b>hardware 메커니즘</b>. CPU에는 물리적 <b>interrupt pin</b>이 있어, 신호가 가해지면 하던 일을 멈추고 <b>interrupt handling</b>을 시작. CPU는 평소 다른 유용한 일을 하다가 완료 시점에만 처리 → <b>cycle 절약.</b></div>
+
+  <div class="box trap"><span class="bl"></span><b>방향성 함정:</b> <b>interrupt = device(I/O) → CPU</b> 방향의 notification(주로 I/O complete). 반대로 syscall = user→kernel, signal/upcall = kernel→user. 방향을 바꿔치기하는 O/X가 단골.</div>
+
+  <div class="box ex"><span class="bl"></span><b>SATA disk read 실제 순서(9단계):</b> (1) CPU가 SATA 컨트롤러에 <b>read command</b> 전송 → (2) 컨트롤러가 device에 <b>queue command & ack</b> → (3) <b>ack</b>(받았다) → (4) 디스크가 <b>실제 read 수행</b>(ms 단위) → (5) <b>buffer data</b>(디스크 버퍼에 쌓음) → (6) 컨트롤러에 <b>notify</b> → (7) 컨트롤러가 <b>DMA setup</b> → (8) <b>DMA transfer</b>(데이터를 메모리로 직접) → (9) 완료 후 <b>interrupt</b>로 CPU에 "읽기 끝남" 통지. <span style="color:#46505f">(버퍼 대기 문제는 double buffering으로 완화.)</span></div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- polling -->
+    <text x="180" y="22" text-anchor="middle" font-size="13.5" font-weight="700" fill="#c92a2a">Polling (busy-wait)</text>
+    <line x1="40" y1="40" x2="40" y2="220" stroke="#46505f"/><text x="20" y="130" text-anchor="middle" font-size="10" fill="#46505f" transform="rotate(-90 20 130)">CPU</text>
+    <!-- CPU bar continuously checking -->
+    <rect x="50" y="50" width="260" height="26" rx="4" fill="#fdecec" stroke="#e03131"/><text x="180" y="67" text-anchor="middle" font-size="11" fill="#c92a2a">while(status==busy) check, check, check… (낭비)</text>
+    <g font-size="10.5" fill="#c92a2a"><text x="80" y="92">?</text><text x="130" y="92">?</text><text x="180" y="92">?</text><text x="230" y="92">?</text><text x="280" y="92">ready!</text></g>
+    <text x="180" y="120" text-anchor="middle" font-size="11" fill="#46505f">→ I/O 동안 CPU cycle을 전부 소모</text>
+    <!-- divider -->
+    <line x1="360" y1="34" x2="360" y2="230" stroke="#cbd3df" stroke-dasharray="4 4"/>
+    <!-- interrupt -->
+    <text x="540" y="22" text-anchor="middle" font-size="13.5" font-weight="700" fill="#2b8a3e">Interrupt</text>
+    <line x1="390" y1="40" x2="390" y2="220" stroke="#46505f"/>
+    <rect x="400" y="50" width="120" height="26" rx="4" fill="#e8f8ec" stroke="#2f9e44"/><text x="460" y="67" text-anchor="middle" font-size="11" fill="#2b8a3e">other useful work</text>
+    <rect x="600" y="50" width="90" height="26" rx="4" fill="#eaf0ff" stroke="#3a5bd9"/><text x="645" y="67" text-anchor="middle" font-size="11" fill="#28409b">handle I/O</text>
+    <!-- I/O bar below -->
+    <rect x="400" y="110" width="200" height="22" rx="4" fill="#fff4e0" stroke="#f08c00"/><text x="500" y="125" text-anchor="middle" font-size="10.5" fill="#b5510a">device가 독립적으로 I/O 수행</text>
+    <line x1="600" y1="110" x2="600" y2="78" stroke="#7048e8" stroke-width="2" marker-end="url(#a1d)"/><text x="630" y="100" font-size="10.5" fill="#7048e8">interrupt!</text>
+    <text x="540" y="160" text-anchor="middle" font-size="11" fill="#46505f">→ CPU는 그동안 다른 일, 완료 시점에만 처리</text>
+  </svg>
+  <figcaption><b>그림 15-3.</b> Polling은 CPU가 status를 계속 확인(낭비). Interrupt는 device가 완료 시 1회 알림 → CPU는 그동안 유용한 일.</figcaption>
+  </figure>
+
+  <div class="box note"><span class="bl"></span><b>스레드의 spinlock과 평행한 직관:</b> spinlock의 spinning이 CPU를 낭비하듯, polling의 busy-waiting도 CPU를 낭비한다. "CPU는 precious resource"라는 같은 철학.</div>
+</section>
+
+<!-- ============ 5. I/O Address Space ============ -->
+<section id="addr">
+  <h2><span class="ic">⑤</span> I/O 주소공간: Port-mapped vs Memory-mapped I/O</h2>
+  <div class="sec-lead">control 축의 두 방법을 주소공간 관점에서 본 것. CPU가 device register에 "어느 주소로" 접근하는가.</div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Port-mapped I/O</th><th>Memory-mapped I/O</th></tr>
+    <tr><td>주소공간</td><td><b>메모리와 I/O 포트가 별개</b>(2개 공간)</td><td><b>메모리 주소공간 하나</b>에 device 영역을 매핑</td></tr>
+    <tr><td>접근 명령</td><td class="no">special instruction (x86 <code>in</code>/<code>out</code>)</td><td class="ok">일반 <code>load</code>/<code>store</code>(특별 명령 불필요)</td></tr>
+    <tr><td>구분 방법</td><td>I/O 포트 주소(레지스터 번호)로</td><td>주소가 DRAM 영역이면 DRAM, device 영역이면 I/O</td></tr>
+    <tr><td>시대</td><td>전통적(과거)</td><td><b>현대 컴퓨터 표준</b></td></tr>
+  </table></div>
+
+  <div class="box key"><span class="bl"></span><b>memory-mapped I/O가 현대에 가능한 이유:</b> 64비트 주소공간(16 EB)에 비해 실제 DRAM(수 TB)은 작아 <b>안 쓰는 주소가 많다</b> → 그 빈 주소 영역에 device register를 붙인다. 단, 그 register들은 <b>physical address</b> 공간에 있고, 실제 접근은 virtual address로 하므로 <b>I/O remap</b>으로 physical I/O 포트를 virtual memory에 매핑해야 한다.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 230" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- port-mapped -->
+    <text x="170" y="22" text-anchor="middle" font-size="13.5" font-weight="700" fill="#b5510a">Port-mapped (별도 공간)</text>
+    <rect x="70" y="40" width="80" height="150" fill="#eaf0ff" stroke="#3a5bd9"/><text x="110" y="34" text-anchor="middle" font-size="11" fill="#28409b">Memory</text>
+    <text x="110" y="120" text-anchor="middle" font-size="11" fill="#46505f">DRAM</text>
+    <rect x="200" y="40" width="80" height="150" fill="#fff4e0" stroke="#f08c00"/><text x="240" y="34" text-anchor="middle" font-size="11" fill="#b5510a">I/O ports</text>
+    <g font-size="10" text-anchor="middle" fill="#1f2733">
+      <rect x="208" y="50" width="64" height="30" fill="#fff" stroke="#c79a52"/><text x="240" y="69">dev1 regs</text>
+      <rect x="208" y="84" width="64" height="30" fill="#fff" stroke="#c79a52"/><text x="240" y="103">dev2 regs</text>
+    </g>
+    <text x="175" y="215" text-anchor="middle" font-size="10.5" fill="#46505f">in/out 명령으로 I/O port 접근</text>
+    <line x1="360" y1="30" x2="360" y2="225" stroke="#cbd3df" stroke-dasharray="4 4"/>
+    <!-- memory-mapped -->
+    <text x="540" y="22" text-anchor="middle" font-size="13.5" font-weight="700" fill="#2b8a3e">Memory-mapped (하나의 공간)</text>
+    <rect x="480" y="40" width="120" height="150" fill="#eaf0ff" stroke="#3a5bd9"/><text x="540" y="34" text-anchor="middle" font-size="11" fill="#28409b">single address space</text>
+    <rect x="486" y="46" width="108" height="84" fill="#fff" stroke="#94a3b8"/><text x="540" y="92" text-anchor="middle" font-size="11" fill="#46505f">DRAM 영역</text>
+    <rect x="486" y="132" width="108" height="24" fill="#fff4e0" stroke="#f08c00"/><text x="540" y="148" text-anchor="middle" font-size="10.5" fill="#b5510a">device regs (mapped)</text>
+    <rect x="486" y="158" width="108" height="26" fill="#f7f9fc" stroke="#cbd3df"/><text x="540" y="175" text-anchor="middle" font-size="10" fill="#94a3b8">unused (빈 주소)</text>
+    <text x="540" y="215" text-anchor="middle" font-size="10.5" fill="#46505f">load/store가 주소 따라 DRAM↔device로</text>
+  </svg>
+  <figcaption><b>그림 15-4.</b> Port-mapped는 메모리/I/O 주소공간이 분리(special instruction). Memory-mapped는 하나의 주소공간에 device를 매핑(load/store). 실제 시스템은 hybrid.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 6. I/O stack & driver & device 분류 ============ -->
+<section id="stack">
+  <h2><span class="ic">⑥</span> I/O Stack · Device Driver · Block vs Character</h2>
+
+  <h3>I/O 장치 분류 — Block vs Character device</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Block device</th><th>Character device</th></tr>
+    <tr><td>저장 단위</td><td><b>fixed-size block</b>(보통 512B 또는 4KB)</td><td>character <b>stream</b></td></tr>
+    <tr><td>주소</td><td class="ok"><b>각 block에 주소 존재</b>, 독립적 읽기/쓰기</td><td class="no"><b>주소 없음</b>, random access·seek 불가</td></tr>
+    <tr><td>예시</td><td>disk, tape</td><td>keyboard, mouse, printer, network</td></tr>
+  </table></div>
+  <div class="box trap"><span class="bl"></span><b>함정:</b> "키보드/마우스는 block device" → <b>X</b>. 이들은 주소·seek가 없는 <b>character(stream) device</b>. "3초 전 입력한 키"를 주소로 읽지 않는다.</div>
+
+  <h3>I/O Software Stack — 레이어 구조</h3>
+  <div class="box def"><span class="bl"></span>device 접근을 위해 여러 layer를 stacking. I/O 요청 시 <b>아래로</b> 내려가고, 완료 시 <b>위로</b> 올라온다. 각 레이어는 정해진 역할만 한다:
+    <ol style="margin:6px 0 0 18px">
+      <li><b>User process</b>: I/O call, format I/O, spooling.</li>
+      <li><b>Device-independent software</b>: <b>naming</b>(/dev/...로 device 식별), <b>protection</b>(권한), <b>blocking</b>(대기), <b>buffering</b>, <b>allocation</b>.</li>
+      <li><b>Device driver</b>: 실제 <b>device register 설정</b>, status check.</li>
+      <li><b>Interrupt handler</b>: I/O 완료 시 기다리던 <b>driver를 wake up</b>.</li>
+      <li><b>Hardware</b>: 실제 I/O 수행.</li>
+    </ol>
+  </div>
+  <figure>
+  <svg viewBox="0 0 560 280" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <g text-anchor="middle">
+      <rect x="120" y="20" width="320" height="36" rx="6" fill="#e8f8ec" stroke="#2f9e44"/><text x="280" y="42" font-weight="700">User processes</text>
+      <rect x="120" y="66" width="320" height="36" rx="6" fill="#eaf0ff" stroke="#3a5bd9"/><text x="280" y="88">Device-independent software</text>
+      <rect x="120" y="112" width="320" height="36" rx="6" fill="#eaf0ff" stroke="#3a5bd9"/><text x="280" y="134">Device drivers</text>
+      <rect x="120" y="158" width="320" height="36" rx="6" fill="#eaf0ff" stroke="#3a5bd9"/><text x="280" y="180">Interrupt handlers</text>
+      <rect x="120" y="204" width="320" height="36" rx="6" fill="#fff4e0" stroke="#f08c00"/><text x="280" y="226" font-weight="700">Hardware</text>
+    </g>
+    <text x="60" y="40" font-size="10.5" fill="#2b8a3e">call/format</text>
+    <text x="60" y="86" font-size="10" fill="#28409b">naming·protect</text>
+    <text x="60" y="132" font-size="10" fill="#28409b">set registers</text>
+    <text x="60" y="180" font-size="10" fill="#28409b">wake driver</text>
+    <text x="60" y="226" font-size="10.5" fill="#b5510a">perform I/O</text>
+    <defs><marker id="dn" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#e03131"/></marker>
+    <marker id="up" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <line x1="465" y1="30" x2="465" y2="230" stroke="#e03131" stroke-width="2" marker-end="url(#dn)"/><text x="485" y="135" font-size="10.5" fill="#c92a2a" transform="rotate(90 485 135)">I/O request ↓</text>
+    <line x1="500" y1="230" x2="500" y2="30" stroke="#2f9e44" stroke-width="2" marker-end="url(#up)"/><text x="520" y="135" font-size="10.5" fill="#2b8a3e" transform="rotate(90 520 135)">I/O reply ↑</text>
+  </svg>
+  <figcaption><b>그림 15-5.</b> I/O stack: 요청은 내려가고 응답은 올라온다. 각 layer가 자기 역할만 수행.</figcaption>
+  </figure>
+
+  <h3>Interrupt Handler — critical / noncritical / deferred</h3>
+  <div class="box key"><span class="bl"></span>interrupt를 받으면 보통 <b>interrupt를 disable</b>하고 시작(처리 중 또 interrupt 나면 곤란). 3단계:
+    <ul>
+      <li><b>① Critical actions</b> (interrupt disabled): PIC에 ack, device/PIC reprogram, <b>device와 CPU가 함께 접근하는 자료구조</b> 갱신. → 끝나면 interrupt re-enable.</li>
+      <li><b>② Noncritical actions</b> (interrupt enabled): <b>CPU만 접근하는 자료구조</b> 갱신(예: 키보드 scan code 처리). → race 방지를 위해 공유 데이터는 ①에서만.</li>
+      <li><b>③ Noncritical deferred actions</b> (process context, <b>Linux bottom half</b>): 미뤄도 되는 일 — 예: buffer 내용을 user space로 복사(키보드 line buffer → terminal).</li>
+    </ul>
+  </div>
+
+  <h3>Device Driver — OS 신뢰성과의 관계</h3>
+  <div class="box def"><span class="bl"></span><b>device driver</b> = 각 I/O device를 제어하는 device-specific 코드. OS의 일부. 정적 링크 / boot 시 선택 로드 / 실행 중 동적 로드(hot-plug)된다. device마다 protocol이 달라 종류가 매우 많다.</div>
+  <div class="box prof"><span class="bl"></span><b>driver는 OS 안정성의 큰 위협:</b> Linux 커널 코드의 <b>70%</b>가 driver이고 less experienced programmer가 작성 → "<b>WinXP crash의 85%가 driver 원인</b>, Linux에서 driver는 커널보다 7배 버그가 많다." privileged 영역에서 돌기 때문에 작은 버그도 시스템을 죽인다(blue screen).</div>
+</section>
+
+<!-- ============ 7. blocking / async ============ -->
+<section id="bio">
+  <h2><span class="ic">⑦</span> Blocking · Nonblocking · Asynchronous I/O</h2>
+  <div class="sec-lead">"오늘 수업에서 가장 중요한 것" (교수). 마지막 과제(xv6 async I/O)와 직결. 기준 = <b>read 다음 줄에 도착했을 때 I/O가 끝나 있나?</b></div>
+
+  <div class="box key"><span class="bl"></span><b>큰 분류: synchronous vs asynchronous.</b>
+    <ul>
+      <li><b>Synchronous I/O</b>(= blocking + nonblocking): read 다음 줄에 왔을 때 <b>I/O가 (일부라도) 이미 서비스된 상태</b>. 내 프로그램 실행에 I/O가 동기적으로 일어남.</li>
+      <li><b>Asynchronous I/O</b>(<code>aio_read</code>): read 다음 줄에 왔을 때 <b>I/O가 아직 안 끝났다 — 지금 동시에 진행 중</b>. 프로그램과 I/O가 concurrently 실행.</li>
+    </ul>
+  </div>
+
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th></th><th>Blocking</th><th>Nonblocking</th><th>Asynchronous</th></tr>
+    <tr><td>분류</td><td colspan="2" style="text-align:center">Synchronous</td><td>Asynchronous</td></tr>
+    <tr><td>다음 줄에서 I/O는</td><td><b>완전히 끝남</b>(필요한 blocking까지)</td><td><b>blocking 안 될 만큼만</b> 수행(가능한 만큼 리턴)</td><td><b>아직 진행 중</b>(완료 아님)</td></tr>
+    <tr><td>프로세스</td><td>I/O 완료까지 suspend(대기)</td><td>즉시 리턴(읽은 byte 수 반환)</td><td>I/O와 동시에 계속 실행</td></tr>
+    <tr><td>장단점</td><td class="ok">이해·사용 쉬움</td><td>UI·buffered I/O, 멀티스레딩으로 구현</td><td class="no">사용 어려움(완료 확인 필요)</td></tr>
+    <tr><td>완료 통지</td><td>리턴이 곧 완료</td><td>리턴값으로 일부 확인</td><td>I/O subsystem이 따로 signal / checking API</td></tr>
+  </table></div>
+
+  <figure>
+  <svg viewBox="0 0 720 250" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="11.5">
+    <g text-anchor="middle" font-weight="700" font-size="12.5">
+      <text x="120" y="20" fill="#28409b">Blocking</text><text x="360" y="20" fill="#28409b">Non-blocking</text><text x="600" y="20" fill="#c92a2a">Asynchronous</text>
+    </g>
+    <!-- blocking -->
+    <text x="40" y="50" font-size="10" fill="#46505f">user</text>
+    <rect x="60" y="40" width="50" height="18" fill="#e8f8ec" stroke="#2f9e44"/>
+    <rect x="110" y="40" width="70" height="18" fill="#f3f4f6" stroke="#cbd3df" stroke-dasharray="3 2"/><text x="145" y="53" font-size="9" fill="#94a3b8">waiting</text>
+    <rect x="180" y="40" width="40" height="18" fill="#e8f8ec" stroke="#2f9e44"/>
+    <text x="40" y="78" font-size="10" fill="#46505f">kernel</text>
+    <rect x="110" y="68" width="70" height="18" fill="#fff4e0" stroke="#f08c00"/><text x="145" y="81" font-size="9" fill="#b5510a">data transfer</text>
+    <text x="120" y="105" font-size="9.5" fill="#46505f">I/O 끝날 때까지 block</text>
+    <!-- nonblocking -->
+    <rect x="300" y="40" width="40" height="18" fill="#e8f8ec" stroke="#2f9e44"/>
+    <rect x="340" y="40" width="20" height="18" fill="#fff4e0" stroke="#f08c00"/>
+    <rect x="360" y="40" width="60" height="18" fill="#e8f8ec" stroke="#2f9e44"/>
+    <text x="360" y="105" font-size="9.5" fill="#46505f">있는 만큼만 즉시 리턴</text>
+    <!-- async -->
+    <rect x="540" y="40" width="20" height="18" fill="#fdecec" stroke="#e03131"/>
+    <rect x="560" y="40" width="120" height="18" fill="#e8f8ec" stroke="#2f9e44"/><text x="620" y="53" font-size="9" fill="#2b8a3e">계속 실행 (다른 일)</text>
+    <rect x="560" y="68" width="120" height="18" fill="#fff4e0" stroke="#f08c00"/><text x="620" y="81" font-size="9" fill="#b5510a">I/O 동시 진행</text>
+    <line x1="680" y1="68" x2="680" y2="60" stroke="#7048e8" stroke-width="1.6" marker-end="url(#a1d)"/><text x="660" y="100" font-size="9" fill="#7048e8">완료 signal</text>
+    <text x="600" y="120" font-size="9.5" fill="#c92a2a">다음 줄에서도 I/O 미완료</text>
+    <!-- bottom labels -->
+    <line x1="40" y1="150" x2="700" y2="150" stroke="#cbd3df"/>
+    <text x="240" y="175" text-anchor="middle" font-size="11" fill="#28409b" font-weight="700">Synchronous (다음 줄 = I/O 일부라도 완료)</text>
+    <text x="600" y="175" text-anchor="middle" font-size="11" fill="#c92a2a" font-weight="700">Asynchronous (동시 진행)</text>
+    <text x="370" y="205" text-anchor="middle" font-size="10.5" fill="#46505f">non-blocking이 유용한 곳 = network device (read 안 해도 패킷이 도착 → block 없이 처리하며 동시에 또 수신)</text>
+    <text x="370" y="228" text-anchor="middle" font-size="10.5" fill="#46505f">async = "CPU와 I/O는 동시 동작 가능"을 user application까지 확장 → CPU·I/O 동시 활용으로 utilization↑</text>
+  </svg>
+  <figcaption><b>그림 15-6.</b> 세 가지 I/O 방식. synchronous(blocking/nonblocking)는 다음 줄에서 I/O가 일부라도 완료, asynchronous는 동시 진행.</figcaption>
+  </figure>
+</section>
+
+<!-- ============ 8. HDD 구조 ============ -->
+<section id="hdd">
+  <h2><span class="ic">⑧</span> Hard Disk Drive 구조</h2>
+  <div class="sec-lead">secondary storage = primary memory 밖 — CPU 명령어로 직접 실행/접근 불가, <b>array of sector</b>(512B 또는 4KB)로 추상화. HDD는 크고(100GB+)·싸고·영속적(persistent)이지만 <b>느리다(ms)</b>.</div>
+
+  <div class="box def"><span class="bl"></span><b>HDD = electromechanical 장치.</b>
+    <ul>
+      <li><b>Electromechanical</b>: rotating <b>platter</b>(자기 디스크), <b>arm assembly</b>.</li>
+      <li><b>Electronics</b>: disk controller, buffer, host interface.</li>
+    </ul>
+  </div>
+  <div class="box def"><span class="bl"></span><b>구조 용어:</b>
+    <ul>
+      <li><b>Platter</b>: 데이터를 자기적으로 저장하는 회전 원판(자기 디스크). 여러 장 적층 가능.</li>
+      <li><b>Surface</b>: platter의 면(앞/뒤).</li>
+      <li><b>Spindle</b>: platter들을 꿰어 회전시키는 축(RPM으로 회전).</li>
+      <li><b>Track</b>: 한 surface 위의 동심원 한 줄.</li>
+      <li><b>Sector</b>: track을 나눈 최소 저장 단위(512B = 512×8 bit, 각 bit를 자기장으로 인코딩).</li>
+      <li><b>Cylinder</b>: <b>여러 platter에서 같은 위치(반지름)의 track 집합.</b></li>
+      <li><b>Head</b> (read/write head): arm 끝의 센서. 자기장을 쓰고/읽음. platter마다 하나.</li>
+      <li><b>Arm</b>: head를 안쪽↔바깥쪽 track으로 이동시키는 팔(기계 동작).</li>
+    </ul>
+  </div>
+
+  <figure>
+  <svg viewBox="0 0 720 320" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- top-down platter -->
+    <text x="180" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="#28409b">평면도 (한 platter)</text>
+    <circle cx="180" cy="160" r="120" fill="#f7f9fc" stroke="#94a3b8" stroke-width="1.5"/>
+    <circle cx="180" cy="160" r="92" fill="none" stroke="#cbd3df"/>
+    <circle cx="180" cy="160" r="64" fill="none" stroke="#cbd3df"/>
+    <circle cx="180" cy="160" r="36" fill="none" stroke="#cbd3df"/>
+    <circle cx="180" cy="160" r="14" fill="#46505f"/><text x="180" y="164" text-anchor="middle" font-size="9" fill="#fff">spindle</text>
+    <!-- track highlight -->
+    <circle cx="180" cy="160" r="92" fill="none" stroke="#3a5bd9" stroke-width="2.5"/>
+    <text x="180" y="60" text-anchor="middle" font-size="11" fill="#28409b">track</text>
+    <!-- sector wedge -->
+    <path d="M180,160 L180,68 A92,92 0 0,1 245,95 Z" fill="#fff4e0" stroke="#f08c00"/>
+    <text x="225" y="98" font-size="10" fill="#b5510a">sector</text>
+    <!-- arm + head -->
+    <rect x="300" y="152" width="120" height="14" rx="3" fill="#f1ecfe" stroke="#7048e8"/><text x="360" y="148" text-anchor="middle" font-size="10.5" fill="#5f3dc4">arm</text>
+    <circle cx="270" cy="159" r="9" fill="#e03131"/><text x="270" y="140" text-anchor="middle" font-size="10" fill="#c92a2a">head</text>
+    <line x1="278" y1="159" x2="300" y2="159" stroke="#7048e8" stroke-width="3"/>
+    <!-- rotation arrow -->
+    <path d="M120,72 A92,92 0 0,0 96,140" fill="none" stroke="#2f9e44" stroke-width="2" marker-end="url(#rot)"/>
+    <defs><marker id="rot" markerWidth="9" markerHeight="9" refX="5" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6 z" fill="#2f9e44"/></marker></defs>
+    <text x="80" y="100" font-size="10.5" fill="#2b8a3e">RPM 회전</text>
+    <!-- side view (stacked platters / cylinder) -->
+    <text x="560" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="#28409b">측면도 (적층 + cylinder)</text>
+    <g>
+      <ellipse cx="560" cy="60" rx="100" ry="16" fill="#eaf0ff" stroke="#3a5bd9"/>
+      <ellipse cx="560" cy="120" rx="100" ry="16" fill="#eaf0ff" stroke="#3a5bd9"/>
+      <ellipse cx="560" cy="180" rx="100" ry="16" fill="#eaf0ff" stroke="#3a5bd9"/>
+      <text x="678" y="64" font-size="9.5" fill="#46505f">platter (surface ×2)</text>
+      <text x="678" y="124" font-size="9.5" fill="#46505f">platter</text>
+      <text x="678" y="184" font-size="9.5" fill="#46505f">platter</text>
+      <!-- spindle -->
+      <rect x="556" y="44" width="8" height="152" fill="#46505f"/><text x="560" y="214" text-anchor="middle" font-size="9.5" fill="#46505f">spindle</text>
+      <!-- cylinder = same track across platters -->
+      <line x1="495" y1="44" x2="495" y2="196" stroke="#e03131" stroke-width="2" stroke-dasharray="4 3"/>
+      <line x1="625" y1="44" x2="625" y2="196" stroke="#e03131" stroke-width="2" stroke-dasharray="4 3"/>
+      <text x="560" y="250" text-anchor="middle" font-size="10.5" fill="#c92a2a" font-weight="700">cylinder = 모든 platter의 같은 track</text>
+      <!-- heads -->
+      <g fill="#e03131"><circle cx="468" cy="60" r="5"/><circle cx="468" cy="120" r="5"/><circle cx="468" cy="180" r="5"/></g>
+      <rect x="430" y="56" width="40" height="128" fill="none" stroke="#7048e8"/><text x="450" y="284" text-anchor="middle" font-size="9.5" fill="#5f3dc4">head per surface</text>
+    </g>
+  </svg>
+  <figcaption><b>그림 15-7.</b> HDD 구조. platter가 spindle로 회전, arm의 head가 track 이동. <b>cylinder = 여러 platter의 같은 track 집합</b>.</figcaption>
+  </figure>
+
+  <div class="box ex"><span class="bl"></span><b>실제 모던 HDD 예 (Seagate Barracuda ST5000DM000, 5TB):</b> 8 heads, 4 discs · 63 sectors/track · 16,383 cylinders · spindle 7,200 RPM(= <b>8.3 ms/rotation</b>) · cache 128MB · avg seek &lt; 12ms · max transfer 600MB/s(SATA3) · sustained 160MB/s.</div>
+
+  <div class="box def"><span class="bl"></span><b>주소 지정(interface):</b>
+    <ul>
+      <li><b>CHS (Cylinder-Head-Sector)</b>: 블록을 &lt;Cylinder#, Head#, Sector#&gt;로 지정. OS가 disk geometry를 다 알아야 함. (과거)</li>
+      <li><b>LBA (Logical Block Addressing)</b>: disk를 logical block 배열 [0..N-1]로 추상화, LBA 하나로 주소 지정 → disk가 내부에서 physical 위치로 매핑. <b>geometry는 OS에 숨김. (현대)</b> SCSI에서 처음 도입.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ 9. 성능 & 계산 ============ -->
+<section id="perf">
+  <h2><span class="ic">⑨</span> HDD 성능: I/O time 분해 & 계산</h2>
+  <div class="sec-lead">소프트웨어 입장에서 중요한 건 물리 구조가 아니라 <b>"읽고 쓸 때 어떤 성능 특징이 있나"</b> — OS가 HDD를 잘 활용하려면.</div>
+
+  <div class="formula"><b>I/O time = T_seek + T_rotation + T_transfer</b>
+  · <b>T_seek</b>     = arm을 올바른 cylinder로 이동 (cylinder 거리에 의존, 선형 아님). <b>평균 seek ≈ 전체 seek의 1/3</b>
+  · <b>T_rotation</b> = 원하는 sector가 head 밑으로 올 때까지 회전 대기 (RPM에 의존)
+  · <b>T_transfer</b> = surface→controller→host로 데이터 전송
+  ⇒ <b>R_I/O (bandwidth) = 전송 데이터 크기 / I/O time</b></div>
+
+  <div class="box prof"><span class="bl"></span><b>★가장 강조★ seek(arm 이동)가 가장 비싸다.</b> "arm이 원하는 track을 찾는 건 기계 동작이고, 멈춰 있던 걸 옮기는 거라 <b>제일 느리다(ms 단위)</b>. rotation 비율은 상대적으로 작다." → <b>seek가 HDD 성능을 지배.</b></div>
+
+  <div class="box key"><span class="bl"></span><b>RPM ↔ 회전시간:</b> 1회전 시간 = 60 / RPM (초). <b>평균 rotational latency = (1회전 시간)/2</b> (평균적으로 반 바퀴 기다림). 예: 7200 RPM → 60/7200 = 8.33ms/rotation → 평균 rotation ≈ 4.17ms. 15000 RPM → 60/15000 = 4ms → 평균 ≈ 2ms.</div>
+
+  <h3>random vs sequential — 왜 수백 배 차이?</h3>
+  <div class="box def"><span class="bl"></span><b>Sequential access</b>: 데이터가 연속 sector에 저장 → <b>처음 한 번만 seek+rotation</b>, 이후엔 회전하며 transfer만. → transfer 속도에 근접(빠름).</div>
+  <div class="box def"><span class="bl"></span><b>Random access</b>: 임의 위치를 계속 찾아감 → <b>매 요청마다 seek+rotation+transfer</b>. seek/rotation이 transfer를 압도 → 매우 느림.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 180" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="12">
+    <!-- random timeline -->
+    <text x="20" y="40" font-size="12" font-weight="700" fill="#c92a2a">Random</text>
+    <rect x="110" y="28" width="120" height="22" fill="#fdecec" stroke="#e03131"/><text x="170" y="43" text-anchor="middle" font-size="10.5">seek (9ms)</text>
+    <rect x="230" y="28" width="80" height="22" fill="#fff4e0" stroke="#f08c00"/><text x="270" y="43" text-anchor="middle" font-size="10.5">rot (4.2ms)</text>
+    <rect x="310" y="28" width="14" height="22" fill="#eaf0ff" stroke="#3a5bd9"/><text x="336" y="43" font-size="9.5" fill="#28409b">xfer(37µs)</text>
+    <text x="430" y="43" font-size="10.5" fill="#c92a2a">→ 4KB / 13.2ms ≈ 0.31 MB/s (느림!)</text>
+    <text x="110" y="66" font-size="9.5" fill="#46505f">매 요청마다 seek+rotation 반복</text>
+    <!-- sequential timeline -->
+    <text x="20" y="120" font-size="12" font-weight="700" fill="#2b8a3e">Sequential</text>
+    <rect x="110" y="108" width="60" height="22" fill="#fdecec" stroke="#e03131"/><text x="140" y="123" text-anchor="middle" font-size="9.5">seek 1회</text>
+    <rect x="170" y="108" width="30" height="22" fill="#fff4e0" stroke="#f08c00"/><text x="185" y="123" text-anchor="middle" font-size="9">rot</text>
+    <rect x="200" y="108" width="380" height="22" fill="#eaf0ff" stroke="#3a5bd9"/><text x="390" y="123" text-anchor="middle" font-size="10.5" fill="#28409b">continuous transfer (대부분)</text>
+    <text x="110" y="146" font-size="9.5" fill="#46505f">처음 한 번만 seek, 이후 transfer만 → 105 MB/s 근접</text>
+  </svg>
+  <figcaption><b>그림 15-8.</b> Random은 매번 seek+rotation이 transfer를 압도(0.31MB/s). Sequential은 첫 seek 후 transfer가 지배(105MB/s). <b>차이 ≈ 300배.</b></figcaption>
+  </figure>
+
+  <div class="box ex"><span class="bl"></span><b>★Worked example — 성능 비교표 (슬라이드 수치)★</b>
+    <table class="cmp" style="margin-top:8px">
+      <tr><th></th><th>Cheetah 15K.5 (서버)</th><th>Barracuda (일반)</th></tr>
+      <tr><td>Capacity / RPM</td><td>300GB / 15,000</td><td>1TB / 7,200</td></tr>
+      <tr><td>Avg seek / Max transfer</td><td>4ms / 125 MB/s</td><td>9ms / 105 MB/s</td></tr>
+      <tr><td><b>Random read (4KB)</b><br>seek+rot+xfer</td>
+          <td>T_seek=4ms<br>T_rot=60/15000/2=<b>2ms</b><br>T_xfer=4KB/125MB=32µs<br>R≈4KB/6ms=<b>0.66 MB/s</b></td>
+          <td>T_seek=9ms<br>T_rot=60/7200/2=<b>4.2ms</b><br>T_xfer=4KB/105MB=37µs<br>R≈4KB/13.2ms=<b>0.31 MB/s</b></td></tr>
+      <tr><td><b>Sequential read (100MB)</b></td>
+          <td>T_xfer=100MB/125MB=0.8s<br>R≈100MB/0.8s=<b>125 MB/s</b></td>
+          <td>T_xfer=100MB/105MB=0.95s<br>R≈100MB/0.95s=<b>105 MB/s</b></td></tr>
+    </table>
+    <div style="margin-top:6px"><b>핵심:</b> random은 seek+rotation이 ~6ms/13.2ms로 transfer(수십µs)를 완전 압도 → 0.3~0.66 MB/s(저화질 유튜브 수준). sequential은 transfer만 → 105~125 MB/s. <b>같은 디스크인데 ~300배 차이.</b></div>
+  </div>
+</section>
+
+<!-- ============ 10. 디스크 스케줄링 ============ -->
+<section id="sched">
+  <h2><span class="ic">⑩</span> Disk Scheduling</h2>
+  <div class="sec-lead">큐에 쌓인 다양한 I/O 요청을 어떤 순서로 처리할까? CPU 스케줄링과 다르다 — <b>seek가 비싸서 job 길이보다 head 상대 위치가 중요.</b> 목표 = <b>총 head 이동(seek) 최소화.</b></div>
+
+  <div class="box note"><span class="bl"></span><b>큐의 숫자는 cylinder 번호</b>(섹터 X). head가 다른 track으로 넘어가는 기계 동작(seek)이 비싸고, 더 먼 track일수록 더 오래 걸리므로 cylinder 기준으로 본다.</div>
+
+  <div class="box def"><span class="bl"></span><b>Work-conserving vs Non-work-conserving:</b>
+    <ul>
+      <li><b>Work-conserving</b>: disk가 idle하면 요청이 있는 한 무조건 바로 내려보냄(놀지 않게). <b>우리가 배우는 FCFS/SSTF/SCAN/C-SCAN은 다 work-conserving.</b></li>
+      <li><b>Non-work-conserving</b>: idle해도 잠깐 기다림 — 곧 인접 요청이 올 것 같으면 모아서 sequential로 만드는 게 더 나을 수 있어서(예: 5번 요청을 잠깐 두니 6번도 와서 합침).</li>
+    </ul>
+  </div>
+
+  <h3>알고리즘 4종 (예: head 시작=53, 큐={98,183,37,122,14,124,65,67})</h3>
+  <div class="tbl-wrap"><table class="cmp">
+    <tr><th>알고리즘</th><th>규칙</th><th>장점</th><th>단점</th></tr>
+    <tr><td><b>FCFS</b></td><td>온 순서대로 처리(= do nothing)</td><td class="ok">공정, low load에서 reasonable</td><td class="no">head가 마구 왕복 → 긴 seek</td></tr>
+    <tr><td><b>SSTF</b></td><td>현재 head에서 <b>가장 가까운</b> 요청 먼저(Shortest Seek Time First)</td><td class="ok">arm movement(seek) 최소</td><td class="no">가운데 block favor → 양끝 <b>starvation</b></td></tr>
+    <tr><td><b>SCAN</b></td><td>한 방향 끝까지 처리하며 가고, 끝나면 reverse (elevator)</td><td class="ok">starvation 완화, seek 적음</td><td class="no">wait time skew(가운데 favor), rotation 무시</td></tr>
+    <tr><td><b>C-SCAN</b></td><td>한 방향으로만 서비스, 반대 방향은 서비스 없이 복귀만(Circular)</td><td class="ok"><b>uniform wait time</b>(공평)</td><td class="no">복귀 이동 낭비, rotation 무시</td></tr>
+    <tr><td><b>SPTF</b></td><td>Shortest Positioning Time First — <b>rotation까지</b> 고려(disk 내부)</td><td class="ok">실제 위치시간 최소</td><td class="no">track layout 지식 필요(disk 내부에서)</td></tr>
+  </table></div>
+
+  <div class="box trap"><span class="bl"></span><b>SSTF starvation 직관(엘리베이터 비유):</b> SSTF처럼 가까운 것만 처리하면 맨 위/아래층 사람은 영영 못 탄다. 그래서 한 방향씩 쓸어주는 <b>SCAN/C-SCAN(elevator)</b>이 등장. <b>SCAN·C-SCAN은 rotation을 고려하지 않는다(seek만).</b> rotation까지 보는 건 disk 내부 <b>SPTF</b>.</div>
+  <div class="box note"><span class="bl"></span><b>F-SCAN</b> = SCAN이 한 방향 sweep 중에는 큐를 <b>freeze</b>(새 요청 안 받고 다음 턴에 처리) → 먼 요청의 starvation 방지.</div>
+
+  <figure>
+  <svg viewBox="0 0 720 470" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif" font-size="11.5">
+    <!-- cylinder axis common: 0..199 mapped to x 60..680 -->
+    <!-- helper ticks -->
+    <g font-size="9" fill="#94a3b8" text-anchor="middle">
+      <text x="60" y="14">0</text><text x="370" y="14">100</text><text x="680" y="14">199</text>
+    </g>
+    <!-- positions: cyl c -> x = 60 + c*3.12 -->
+    <!-- requests: 98,183,37,122,14,124,65,67 ; start 53 -->
+    <!-- ===== FCFS ===== -->
+    <text x="20" y="40" font-size="12" font-weight="700" fill="#c92a2a">FCFS</text>
+    <line x1="60" y1="32" x2="680" y2="32" stroke="#cbd3df"/>
+    <!-- path FCFS: 53->98->183->37->122->14->124->65->67 -->
+    <polyline points="225,40 366,52 631,64 175,76 441,88 104,100 447,112 263,124 269,136" fill="none" stroke="#e03131" stroke-width="1.8"/>
+    <g fill="#e03131"><circle cx="225" cy="40" r="3"/><circle cx="366" cy="52" r="3"/><circle cx="631" cy="64" r="3"/><circle cx="175" cy="76" r="3"/><circle cx="441" cy="88" r="3"/><circle cx="104" cy="100" r="3"/><circle cx="447" cy="112" r="3"/><circle cx="263" cy="124" r="3"/><circle cx="269" cy="136" r="3"/></g>
+    <text x="540" y="142" font-size="11" fill="#c92a2a" font-weight="700">총 이동 = 640</text>
+
+    <!-- ===== SSTF ===== -->
+    <text x="20" y="172" font-size="12" font-weight="700" fill="#1971c2">SSTF</text>
+    <line x1="60" y1="164" x2="680" y2="164" stroke="#cbd3df"/>
+    <!-- SSTF order from 53: 65,67,37,14,98,122,124,183 -->
+    <polyline points="225,172 263,182 269,192 175,202 104,212 366,222 441,232 447,242 631,252" fill="none" stroke="#1971c2" stroke-width="1.8"/>
+    <g fill="#1971c2"><circle cx="225" cy="172" r="3"/><circle cx="263" cy="182" r="3"/><circle cx="269" cy="192" r="3"/><circle cx="175" cy="202" r="3"/><circle cx="104" cy="212" r="3"/><circle cx="366" cy="222" r="3"/><circle cx="441" cy="232" r="3"/><circle cx="447" cy="242" r="3"/><circle cx="631" cy="252" r="3"/></g>
+    <text x="540" y="258" font-size="11" fill="#1971c2" font-weight="700">총 이동 = 236</text>
+
+    <!-- ===== SCAN ===== -->
+    <text x="20" y="288" font-size="12" font-weight="700" fill="#2b8a3e">SCAN (↓0 방향)</text>
+    <line x1="60" y1="280" x2="680" y2="280" stroke="#cbd3df"/>
+    <!-- SCAN from 53 going down: 37,14,(0),65,67,98,122,124,183 -->
+    <polyline points="225,288 175,296 104,304 60,312 263,320 269,328 366,336 441,344 447,352 631,360" fill="none" stroke="#2f9e44" stroke-width="1.8"/>
+    <g fill="#2f9e44"><circle cx="225" cy="288" r="3"/><circle cx="175" cy="296" r="3"/><circle cx="104" cy="304" r="3"/><circle cx="263" cy="320" r="3"/><circle cx="269" cy="328" r="3"/><circle cx="366" cy="336" r="3"/><circle cx="441" cy="344" r="3"/><circle cx="447" cy="352" r="3"/><circle cx="631" cy="360" r="3"/></g>
+    <text x="62" y="312" font-size="8.5" fill="#94a3b8">→0(끝)</text>
+    <text x="540" y="366" font-size="11" fill="#2b8a3e" font-weight="700">총 이동 = 236</text>
+
+    <!-- ===== C-SCAN ===== -->
+    <text x="20" y="396" font-size="12" font-weight="700" fill="#7048e8">C-SCAN (↑199, 복귀)</text>
+    <line x1="60" y1="388" x2="680" y2="388" stroke="#cbd3df"/>
+    <!-- C-SCAN from 53 up: 65,67,98,122,124,183,(199)->(0),14,37 -->
+    <polyline points="225,396 263,402 269,408 366,414 441,420 447,426 631,432 680,438" fill="none" stroke="#7048e8" stroke-width="1.8"/>
+    <polyline points="680,438 60,444" fill="none" stroke="#7048e8" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <polyline points="60,444 104,450 175,456" fill="none" stroke="#7048e8" stroke-width="1.8"/>
+    <g fill="#7048e8"><circle cx="225" cy="396" r="3"/><circle cx="263" cy="402" r="3"/><circle cx="269" cy="408" r="3"/><circle cx="366" cy="414" r="3"/><circle cx="441" cy="420" r="3"/><circle cx="447" cy="426" r="3"/><circle cx="631" cy="432" r="3"/><circle cx="104" cy="450" r="3"/><circle cx="175" cy="456" r="3"/></g>
+    <text x="370" y="442" font-size="8.5" fill="#94a3b8">복귀(서비스X)</text>
+    <text x="540" y="462" font-size="11" fill="#7048e8" font-weight="700">총 이동 = 382 (복귀 199 포함)</text>
+  </svg>
+  <figcaption><b>그림 15-9.</b> head=53, 큐={98,183,37,122,14,124,65,67}일 때 정책별 head 경로. FCFS=640, SSTF=236, SCAN(0방향)=236, C-SCAN=382(끝까지 갔다 0으로 복귀 후 14,37). 수직축은 시간 진행.</figcaption>
+  </figure>
+
+  <div class="box ex"><span class="bl"></span><b>★Worked example — 총 head 이동 계산★</b> head=53, 큐={98,183,37,122,14,124,65,67}, 범위 0–199
+    <div style="margin-top:6px"><b>FCFS</b>(온 순서 53→98→183→37→122→14→124→65→67):<br>
+    |53−98|+|98−183|+|183−37|+|37−122|+|122−14|+|14−124|+|124−65|+|65−67| = 45+85+146+85+108+110+59+2 = <b>640</b></div>
+    <div style="margin-top:6px"><b>SSTF</b>(가까운 것: 53→65→67→37→14→98→122→124→183):<br>
+    12+2+30+23+84+24+2+59 = <b>236</b></div>
+    <div style="margin-top:6px"><b>SCAN</b>(아래 0 방향 먼저: 53→37→14→0→65→67→98→122→124→183):<br>
+    아래로 53→0 = 53, 위로 0→183 = 183 → <b>236</b></div>
+    <div style="margin-top:6px"><b>C-SCAN</b>(위 방향 서비스, 199 도달 후 0으로 복귀: 53→65→67→98→122→124→183→199→0→14→37):<br>
+    위로 53→199 = 146, 복귀 199→0 = 199(서비스X), 다시 0→37 = 37 → <b>382</b></div>
+    <div style="margin-top:6px;color:#46505f"><b>정리:</b> SSTF·SCAN이 가장 짧고, FCFS가 가장 김. C-SCAN은 복귀 이동 때문에 길지만 wait time이 가장 uniform.</div>
+  </div>
+
+  <div class="box def"><span class="bl"></span><b>Modern disk scheduling (역할 분담):</b>
+    <ul>
+      <li><b>Host OS의 I/O scheduler</b>: throughput↑ — 인접 요청 <b>merge</b>(2개를 1개로), <b>sort</b>로 seek↓, starvation 방지, process 간 fairness.</li>
+      <li><b>Disk drive 내부</b>: 여러 outstanding 요청을 큐잉(<b>SATA NCQ</b>: 최대 32개) → head 위치·track layout을 아는 <b>disk가 직접</b> <b>SPTF</b>로 rotation까지 고려해 스케줄. (geometry 기반 최적화는 disk 내부로 이동.)</li>
+    </ul>
+  </div>
+  <div class="box prof"><span class="bl"></span>"여기서 가져갈 메시지는 SSTF·SCAN 기법 자체를 외우는 게 아니라, <b>HDD 특징(random 취약·seek 비쌈)에 맞춰 OS가 어떤 정책을 왜 선택했고 그게 어떤 장단점을 만드는지</b>예요. 하드디스크에서 관찰해야 할 가장 중요한 특징 = <b>sequential은 준수, random에 취약, seek time이 가장 비싸다.</b>"</div>
+</section>
+
+<!-- ============ 시험 포인트 ============ -->
+<section id="exam">
+  <h2><span class="ic">⚠️</span> 시험 포인트 총정리</h2>
+  <ul>
+    <li><b>[O/X·정의]</b> <b>DMA = 컨트롤러(device)가 직접</b> 메모리에 전송(CPU free). "DMA=CPU가 직접" 진술은 <b>X</b>. PIO가 CPU가 word마다 직접.</li>
+    <li><b>[O/X·방향성]</b> interrupt = <b>device→CPU</b> notification(주로 I/O complete). polling = CPU가 status를 busy-wait(CPU cycle 낭비).</li>
+    <li><b>[O/X]</b> PIO/DMA(데이터 전송)와 polling/interrupt(상태 확인)는 <b>독립 축</b>. DMA를 쓰며 polling할 수도 있다.</li>
+    <li><b>[매칭]</b> control=special instr(port-mapped, x86 in/out) vs memory-mapped(load/store) / data=PIO vs DMA / status=polling vs interrupt.</li>
+    <li><b>[O/X]</b> block device=주소 있음(disk, 512B/4KB) / character device=stream·주소 없음(keyboard·mouse·printer·network). "키보드=block"은 X.</li>
+    <li><b>[매칭]</b> blocking(완료까지 suspend)·nonblocking(있는 만큼 즉시 리턴)=synchronous / asynchronous=다음 줄에서 I/O 진행 중. async가 사용 어려움.</li>
+    <li><b>[구조]</b> cylinder = <b>여러 platter의 같은 track 집합</b>. CHS(geometry 노출) vs LBA(geometry 숨김, 현대).</li>
+    <li><b>[계산·빈출]</b> <b>I/O time = T_seek + T_rotation + T_transfer</b>. 평균 rotation = (60/RPM)/2. 평균 seek ≈ full seek의 1/3.</li>
+    <li><b>[계산·빈출]</b> random vs sequential bandwidth — random은 매 요청 seek+rotation, sequential은 첫 seek 후 transfer만. 수백 배 차이.</li>
+    <li><b>[계산·빈출]</b> 디스크 스케줄링 총 head 이동거리(FCFS/SSTF/SCAN/C-SCAN). 큐 숫자 = cylinder.</li>
+    <li><b>[O/X]</b> SSTF는 가운데 favor → 양끝 <b>starvation</b>. SCAN·C-SCAN(elevator)은 <b>rotation 고려 안 함</b>. rotation까지 = SPTF(disk 내부).</li>
+    <li><b>[서술]</b> "CPU는 precious resource" → DMA·interrupt가 무엇을(데이터 이동 개입 / busy-wait) 절약하는지. work-conserving vs non-work-conserving.</li>
+    <li><b>꼭 외울 수:</b> 7200 RPM = 8.33ms/회전(평균 rot 4.17ms), 15000 RPM = 4ms(평균 2ms). seek가 성능 지배. Linux driver = 커널의 70%·crash 85%.</li>
+  </ul>
+</section>
+
+<!-- ============ 문제 ============ -->
+<section id="quiz">
+  <h2><span class="ic">📝</span> 기출스타일 연습문제</h2>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 1</span><span class="qtype">정의 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody"><b>DMA(Direct Memory Access)</b>에서는 CPU가 device의 data register에서 한 word씩 읽어 직접 메모리에 써주며, 이를 통해 CPU 개입 없이 전송이 이뤄진다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 앞부분(CPU가 word씩 직접 read/write)은 <b>PIO</b>의 설명. DMA는 <b>컨트롤러가 직접</b> 옮긴다.</div>
+      <div class="expl"><div class="step"><b>왜</b> "누가 다이렉트하게 메모리를 액세스하나? = 컨트롤러(device)." DMA에서 CPU는 issue만 하고 free → block당 interrupt 1번으로 완료 통지받음.</div><div class="step"><b>함정</b> "CPU 개입 없이"는 맞지만 앞 절(CPU가 word씩)이 DMA를 PIO로 바꿔치기 → 전체 거짓.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 2</span><span class="qtype">방향성</span><span class="qpts">±4</span></div>
+    <div class="qbody"><b>Polling</b>은 device가 I/O 완료 시 CPU의 interrupt pin에 신호를 보내 알려주는 hardware 메커니즘이고, <b>interrupt</b>는 CPU가 status register를 반복해서 읽는 방식이다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 둘이 <b>뒤바뀜</b>. interrupt가 device→CPU hardware 알림, polling이 CPU의 busy-wait(status 반복 읽기).</div>
+      <div class="expl"><div class="step"><b>왜</b> interrupt = device가 CPU pin에 신호 → interrupt handling. polling = while 루프로 status 확인 = busy-waiting = CPU cycle 낭비.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 3</span><span class="qtype">개념</span><span class="qpts">±4</span></div>
+    <div class="qbody">SCAN과 C-SCAN(elevator 알고리즘)은 head의 seek 거리뿐 아니라 platter의 <b>회전(rotation)까지 고려</b>하여 다음 요청을 선택한다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> SCAN·C-SCAN은 <b>rotation을 고려하지 않는다</b>(seek/cylinder 위치만). rotation까지 보는 건 <b>SPTF</b>(disk 내부).</div>
+      <div class="expl"><div class="step"><b>왜</b> elevator 알고리즘은 한 방향으로 cylinder를 쓸며 seek만 최소화. SPTF(Shortest Positioning Time First)는 head 위치+track layout으로 rotation까지 고려해 disk drive 내부에서 수행.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 4</span><span class="qtype">분류 함정</span><span class="qpts">±4</span></div>
+    <div class="qbody">키보드와 마우스는 각 입력에 고유 주소가 부여되어 임의 위치를 random access(seek)할 수 있는 <b>block device</b>이다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> 키보드·마우스는 주소·seek가 없는 <b>character(stream) device</b>.</div>
+      <div class="expl"><div class="step"><b>왜</b> block device는 fixed-size block에 주소가 있어 독립 접근(disk). character device는 stream(주소·seek 없음, printer·network·keyboard·mouse).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 5</span><span class="qtype">async</span><span class="qpts">±4</span></div>
+    <div class="qbody"><b>Asynchronous I/O</b>(aio_read)를 호출하면, 호출 다음 줄에 도달했을 때 요청한 I/O는 항상 완전히 끝나 있다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> async는 다음 줄에서 <b>I/O가 아직 진행 중</b>(동시 실행). 완료 보장 없음.</div>
+      <div class="expl"><div class="step"><b>왜</b> 다음 줄에 I/O가 (일부라도) 끝나 있는 건 <b>synchronous</b>(blocking/nonblocking). async는 프로그램과 I/O가 concurrently 진행 → 완료는 별도 signal/checking API로 확인해야 함(그래서 사용이 어렵다).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum ox">O/X 6</span><span class="qtype">과장 진술</span><span class="qpts">±4</span></div>
+    <div class="qbody">현대 OS는 disk가 idle하면 큐의 요청을 무조건 즉시 내려보내는 work-conserving 스케줄링만을 사용하며, 일부러 기다리는 경우는 결코 없다.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span><span class="badge-no">X</span> "결코 없다"가 과장. <b>non-work-conserving</b> 스케줄러는 곧 인접 요청이 올 것 같으면 일부러 기다려 sequential로 묶는다.</div>
+      <div class="expl"><div class="step"><b>왜</b> 우리가 배운 FCFS/SSTF/SCAN/C-SCAN은 work-conserving이 맞지만, anticipatory하게 기다리는 non-work-conserving도 존재(5번 요청을 잠깐 두니 6번도 와서 합침).</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 1</span><span class="qtype">disk access time</span><span class="qpts">+10</span></div>
+    <div class="qbody">7,200 RPM, 평균 seek 9ms, transfer rate 100 MB/s인 HDD에서 <b>4 KB</b> 블록 하나를 random read하는 데 걸리는 평균 시간과 bandwidth는? (1MB=10⁶B 가정)</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>평균 I/O time ≈ <b>13.2 ms</b>, bandwidth ≈ <b>0.31 MB/s</b></div>
+      <div class="expl">
+        <div class="step"><b>T_seek</b> = 9 ms (주어짐, 평균).</div>
+        <div class="step"><b>T_rotation</b> = (60/7200)/2 = 8.33ms/2 = <b>4.17 ms</b> (평균 반 바퀴).</div>
+        <div class="step"><b>T_transfer</b> = 4KB / 100MB/s = 4×10³ / 100×10⁶ s = <b>40 µs ≈ 0.04 ms</b> (무시할 수준).</div>
+        <div class="step"><b>합</b> 9 + 4.17 + 0.04 ≈ <b>13.2 ms</b>. R = 4KB/13.2ms ≈ 4×10³/0.0132 ≈ 303,000 B/s ≈ <b>0.31 MB/s</b>.</div>
+        <div class="step"><b>시사점</b> seek+rotation(13.17ms)이 transfer(0.04ms)를 압도 → random은 매우 느리다.</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 2</span><span class="qtype">random vs sequential</span><span class="qpts">+8</span></div>
+    <div class="qbody">위와 같은 디스크(seek 9ms, rot 평균 4.2ms, transfer 105 MB/s)로 <b>100 MB</b>를 sequential read할 때 bandwidth는? 계산1의 random(4KB, 0.31MB/s)과 비교해 몇 배 빠른가?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>sequential ≈ <b>105 MB/s</b>, random보다 약 <b>340배</b> 빠름</div>
+      <div class="expl">
+        <div class="step"><b>sequential</b>: 처음 한 번만 seek+rotation(9+4.2≈13.2ms)이고, 나머지는 transfer. T_transfer = 100MB/105MB/s ≈ 0.952s = 952ms. 13.2ms는 952ms에 비해 무시 가능.</div>
+        <div class="step"><b>R</b> ≈ 100MB/0.952s ≈ <b>105 MB/s</b> (transfer rate에 근접).</div>
+        <div class="step"><b>비교</b> 105 / 0.31 ≈ <b>약 340배</b>. → 같은 디스크여도 접근 패턴(sequential vs random)이 성능을 수백 배 좌우. seek/rotation을 한 번만 무느냐가 핵심.</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum calc">계산 3</span><span class="qtype">disk scheduling</span><span class="qpts">+12</span></div>
+    <div class="qbody">head가 cylinder <b>53</b>에 있고, 큐 = {98, 183, 37, 122, 14, 124, 65, 67}, 범위 0–199. (a) FCFS (b) SSTF (c) SCAN(아래 0 방향 먼저) (d) C-SCAN(위 방향 서비스) 각각의 <b>총 head 이동 거리</b>는?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) FCFS = <b>640</b> · (b) SSTF = <b>236</b> · (c) SCAN = <b>236</b> · (d) C-SCAN = <b>382</b></div>
+      <div class="expl">
+        <div class="step"><b>FCFS</b> 53→98→183→37→122→14→124→65→67: 45+85+146+85+108+110+59+2 = <b>640</b>.</div>
+        <div class="step"><b>SSTF</b> 53→65→67→37→14→98→122→124→183: 12+2+30+23+84+24+2+59 = <b>236</b>.</div>
+        <div class="step"><b>SCAN</b>(0 방향 먼저) 53→…→0→…→183: 아래 53+위 183 = <b>236</b>.</div>
+        <div class="step"><b>C-SCAN</b>(위 서비스→199→0 복귀→14,37): 위 146 + 복귀 199 + 0→37 37 = <b>382</b>. (복귀 199는 서비스 없이 이동만)</div>
+        <div class="step"><b>해설</b> SSTF/SCAN이 최소, FCFS 최대. C-SCAN은 복귀로 길지만 wait time이 가장 uniform. SSTF는 양끝 starvation 위험.</div>
+      </div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답 1</span><span class="qtype">용어</span><span class="qpts">+4</span></div>
+    <div class="qbody">"CPU는 precious resource"라는 관점에서, ① 데이터 전송 시 CPU를 free하게 해주는 메커니즘과 ② 상태 확인 시 busy-wait를 없애주는 메커니즘을 각각 영문 용어로 답하라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>① <b>DMA</b>(Direct Memory Access) ② <b>Interrupt</b></div>
+      <div class="expl"><div class="step"><b>왜</b> DMA는 컨트롤러가 직접 전송 → CPU가 데이터 이동에 매여 있지 않음(PIO 대비). interrupt는 완료 시점에만 알림 → polling의 busy-wait 제거.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">단답 2</span><span class="qtype">구조</span><span class="qpts">+4</span></div>
+    <div class="qbody">(a) "여러 platter에서 같은 위치의 track 집합"을 부르는 용어는? (b) 디스크를 logical block 배열로 추상화해 geometry를 OS에 숨기는 주소 지정 방식의 약자는?</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>(a) <b>Cylinder</b> (b) <b>LBA</b> (Logical Block Addressing)</div>
+      <div class="expl"><div class="step"><b>보충</b> 반대(과거)는 CHS(Cylinder-Head-Sector) — OS가 geometry를 다 알아야 했다. LBA는 SCSI에서 처음 도입, disk가 LBA→physical 매핑.</div></div>
+    </details>
+  </div>
+
+  <div class="qcard"><div class="qhead"><span class="qnum short">서술 3</span><span class="qtype">서술</span><span class="qpts">+6</span></div>
+    <div class="qbody">HDD가 random access에 취약하고 sequential access는 준수한 이유를 I/O time 분해(seek+rotation+transfer) 관점에서 설명하고, 이 특성을 활용하는 OS 측 기법을 2개 들라.</div>
+    <details class="ans"><summary><span>.</span></summary>
+      <div class="ansbox"><span class="al"></span>random은 매 요청마다 seek+rotation을 다시 치르고(가장 비싼 비용 반복), sequential은 첫 seek 후 연속 transfer만 하므로 transfer rate에 근접한다. → seek가 성능을 지배.</div>
+      <div class="expl"><div class="step"><b>이유</b> seek(arm 기계 이동, ms 단위)와 rotation이 transfer(µs)를 압도. random은 이를 매번, sequential은 한 번만 부담.</div><div class="step"><b>OS 기법</b> ① <b>disk scheduling</b>(SSTF/SCAN 등으로 seek 최소화, 인접 요청 정렬) ② 인접 요청 <b>merge</b>(여러 요청을 하나의 큰 sequential 요청으로). (+ prefetching, sequential placement 등.)</div></div>
+    </details>
+  </div>
+
+</section>
+
+<nav class="bottom">
+  <a href="14_concurrency_bugs.html"><span class="nl">이전</span><span class="nt">← 14. Concurrency Bugs</span></a>
+  <a href="index.html"><span class="nl">처음</span><span class="nt">📚 목차로</span></a>
+  <a class="r" href="17_filesystem.html"><span class="nl">다음</span><span class="nt">17. File Systems →</span></a>
+</nav>
+<div class="footer">OS 기말 정리본 · 15. I/O Devices & Hard Disk Drives · 강의 보정 전사(6/01+6/08) + 슬라이드 종합</div>
+
+</div></body></html>
